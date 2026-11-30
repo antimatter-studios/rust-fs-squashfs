@@ -149,7 +149,7 @@ opt-level = 3
 panic = "unwind"  # required for catch_unwind at the FFI boundary (see src/capi.rs)
 
 [profile.test]
-debug = "line-tables-only"
+debug = false
 
 [profile.test-opt]
 inherits = "release"
