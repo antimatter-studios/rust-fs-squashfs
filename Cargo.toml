@@ -82,7 +82,7 @@ cli = ["dep:clap", "rust-fs-core/cli"]
 #
 # The exact version agrees with FS_CORE_REF in chores.yml and release.yml,
 # and with fuzz/Cargo.toml and fuzz.yml; tests/ci_profile.rs fails if not.
-rust-fs-core = { version = "=0.5.2", features = ["layers"] }
+rust-fs-core = { version = "=0.5.1", features = ["layers"] }
 # Serialization of the salvage evidence the shared layers exchange: the
 # candidate detail this crate defines. The same crate and features
 # rust-fs-core's `layers` uses. MIT/Apache-2.0.
@@ -126,7 +126,7 @@ clap = { version = "4.5", optional = true, default-features = false, features = 
 # The same rust-fs-core, with `test-support` for the suite: `FileVolume`, a
 # sparse image file opened as a `FileDevice`, so no test holds a disk image
 # in memory. Dev-only: the library a consumer links gains nothing from it.
-rust-fs-core = { version = "=0.5.2", features = ["layers", "test-support"] }
+rust-fs-core = { version = "=0.5.1", features = ["layers", "test-support"] }
 # The suite's one way in to a fixture, to a squashfs-tools oracle and to the
 # kernel, all of which live in the fs-linux-test-harness VM. Dev-only: it never
 # reaches a consumer of this crate.
@@ -166,3 +166,7 @@ panic = "unwind"
 
 [lints.rust]
 deprecated = "allow"
+
+# TEMPORARY: remove when rust-fs-core 0.5.2 is published.
+[patch.crates-io]
+rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", rev = "b81193d2ea2691f18f01ddec697466332493d03f" }
