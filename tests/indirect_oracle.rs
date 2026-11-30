@@ -10,10 +10,11 @@
 //! intact ones, and `unsquashfs` -- which reads the fragment table whole
 //! -- must refuse the image.
 
+use crate::common::VolumeWrite;
 use crate::common::{self, file, pattern, Node};
 use fs_squashfs::indirect::fragment_entry;
 use fs_squashfs::Volume;
-use fs_squashfs_test_support::{oracle, ScratchDir};
+use fs_squashfs_test_support::oracle;
 
 const FILES: usize = 600;
 const ENTRIES_PER_BLOCK: u64 = 8192 / 16;
@@ -38,7 +39,7 @@ fn a_damaged_fragment_block_loses_only_its_own_entries() {
     let source = common::MksquashfsSource::new(&one_fragment_per_file());
     for comp in ["gzip", "xz", "zstd"] {
         let art = source.build_with_mksquashfs(comp, &["-no-xattrs", "-b", "4096"]);
-        let volume = Volume::open(common::MemDev::arc(art.bytes.clone())).unwrap();
+        let volume = Volume::open(art.device()).unwrap();
         let frags = volume.fragment_table();
         assert!(frags.is_clean(), "[{comp}] {:?}", frags.damage);
         assert!(
@@ -50,7 +51,7 @@ fn a_damaged_fragment_block_loses_only_its_own_entries() {
 
         // unsquashfs reads every file through the fragment entries, and the
         // strict reader through the same entries we decoded: they agree.
-        let fs = common::open_image(art.bytes.clone());
+        let fs = art.open();
         for name in ["f0000", "f0300", "f0599"] {
             let theirs = common::unsquashfs_extract_file(&art.path, name);
             assert_eq!(
@@ -64,18 +65,20 @@ fn a_damaged_fragment_block_loses_only_its_own_entries() {
             continue;
         }
         let first = frags.blocks[0].block.as_ref().unwrap();
-        let at = first.offset as usize;
-        let mut bytes = art.bytes.clone();
+        let at = first.offset;
+        // The damaged copy sits beside the image, where unsquashfs in the
+        // guest can open it.
+        let image = art.copy();
         if first.compressed() {
-            for b in &mut bytes[at + 6..at + 22] {
+            let mut stored = image.read(at + 6, 16);
+            for b in &mut stored {
                 *b ^= 0x3C;
             }
+            image.write(at + 6, &stored);
         } else {
-            bytes[at..at + 2].copy_from_slice(&[0, 0]);
+            image.write(at, &[0, 0]);
         }
-        let damaged = Volume::open(common::MemDev::arc(bytes.clone()))
-            .unwrap()
-            .fragment_table();
+        let damaged = Volume::open(image.read_only()).unwrap().fragment_table();
         assert_eq!(damaged.damage.len(), 1, "{:?}", damaged.damage);
         for i in 0..frags.declared {
             let (was, now) = (fragment_entry(&frags, i), fragment_entry(&damaged, i));
@@ -88,10 +91,7 @@ fn a_damaged_fragment_block_loses_only_its_own_entries() {
         }
         assert_eq!(damaged.missing(), ENTRIES_PER_BLOCK);
 
-        let scratch = ScratchDir::new("indirect-oracle");
-        let path = scratch.join("damaged.sqfs");
-        std::fs::write(&path, &bytes).unwrap();
-        let out = oracle("unsquashfs").arg("-lls").arg(&path).output();
+        let out = oracle("unsquashfs").arg("-lls").arg(image.path()).output();
         assert!(
             !out.status.success(),
             "unsquashfs listed an image whose first fragment block the table reports damaged"

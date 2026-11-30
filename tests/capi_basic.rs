@@ -13,7 +13,8 @@
 
 use std::ffi::{c_char, c_int, CStr, CString};
 
-use crate::common::basic_fixture_path;
+use crate::common::VolumeWrite;
+use crate::common::{basic_fixture_path, fixture_volume};
 use fs_squashfs::capi::*;
 
 /// The committed fixture as a NUL-terminated path.
@@ -455,13 +456,10 @@ fn readlink_null_args_error_not_crash() {
 /// index its inodes carry past the end of the table.
 #[test]
 fn stat_refuses_an_id_index_past_the_table_without_touching_attr() {
-    let mut bytes = std::fs::read(basic_fixture_path()).unwrap();
-    bytes[0x1A..0x1C].copy_from_slice(&1u16.to_le_bytes());
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("short-id-table.sqfs");
-    std::fs::write(&path, &bytes).unwrap();
+    let image = fixture_volume();
+    image.write(0x1A, &1u16.to_le_bytes());
 
-    let cpath = CString::new(path.to_str().unwrap()).unwrap();
+    let cpath = CString::new(image.path().to_str().unwrap()).unwrap();
     let fs = unsafe { fs_squashfs_mount(cpath.as_ptr()) };
     assert!(!fs.is_null(), "mount returned NULL: {}", last_err_str());
 

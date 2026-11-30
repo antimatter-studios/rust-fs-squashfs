@@ -31,6 +31,7 @@
 //! owner, size, SHA-256, symlink target, device number and extended
 //! attributes for every path. A mismatch names the path and the field.
 
+use crate::common::VolumeWrite;
 use crate::common::{self, dir, file, pattern, symlink};
 use fs_squashfs::Filesystem;
 use fs_squashfs_test_support::{
@@ -198,16 +199,15 @@ fn every_compressor_the_kernel_has_reads_back_exactly_what_we_do() {
 #[test]
 fn a_damaged_superblock_is_refused_by_the_kernel() {
     let art = common::build_with_mksquashfs("gzip", &sample_tree());
-    let mut bytes = art.bytes.clone();
+    // The damaged copy sits beside the image, where the kernel in the
+    // guest can mount it.
+    let damaged = art.copy();
     // The superblock starts at offset 0 and begins with the magic,
     // "hsqs" little-endian.
-    bytes[0..4].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
-    let damaged = fs_squashfs_test_support::ScratchDir::new("kernel-refusal");
-    let path = damaged.join("broken.sqfs");
-    std::fs::write(&path, &bytes).expect("write the damaged image");
+    damaged.write(0, &[0xDE, 0xAD, 0xBE, 0xEF]);
 
     let said = guest_kernel_refusal(
-        path.to_str().expect("utf-8 image path"),
+        damaged.path().to_str().expect("utf-8 image path"),
         "a superblock with the magic overwritten",
     );
     assert!(

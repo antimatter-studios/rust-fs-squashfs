@@ -182,7 +182,7 @@ fn what_a_read_costs_in_calls_to_the_device() {
     eprintln!(
         "measuring {} ({} bytes)",
         image.path.display(),
-        image.bytes.len()
+        image.size()
     );
 
     eprintln!("--- uncached ---");

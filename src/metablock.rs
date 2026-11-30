@@ -392,6 +392,8 @@ pub(crate) mod tests {
     use flate2::{Compress, Compression, FlushCompress};
     use std::sync::Mutex;
 
+    // In memory on purpose: every unit test builds a synthetic image of a
+    // few structures, at most 64 KiB, never a whole disk image.
     pub(crate) struct MemDev(pub Mutex<Vec<u8>>);
     impl BlockRead for MemDev {
         fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
@@ -498,6 +500,7 @@ pub(crate) mod tests {
 
     /// A device that counts what it is asked for, so a test can say
     /// "and this time nothing reached the disk" rather than inferring it.
+    /// In memory like [`MemDev`]: its images are a few synthetic metablocks.
     struct CountingMem {
         inner: MemDev,
         reads: Mutex<u64>,

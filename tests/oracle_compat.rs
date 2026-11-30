@@ -41,7 +41,7 @@ fn fixture_tree() -> Node {
 /// given compressor.
 fn assert_reads_back(comp: &str) {
     let art = build_with_mksquashfs(comp, &fixture_tree());
-    let fs = open_image(art.bytes.clone());
+    let fs = art.open();
 
     // Report the compressor the driver detected matches what we asked for.
     assert_eq!(
@@ -231,7 +231,7 @@ fn oracle_xz_bcj_x86_reads_real_machine_code() {
          {X86_MACHINE_CODE}."
     );
 
-    let fs = open_image(std::fs::read(&bcj_path).expect("read the filtered image"));
+    let fs = open_image_path(&bcj_path);
     let code = read_whole_file(&fs, "/code.bin");
     // THE GUEST'S OWN DIGEST, read back through the same driver. The
     // bytes never cross the boundary, so the comparison is between what

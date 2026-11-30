@@ -2,15 +2,14 @@
 //! file materializes to exactly what the strict reader reads, its storage
 //! walks complete, and an audit finds no damage.
 
-use crate::common::{fixture_bytes, MemDev};
+use crate::common::{basic_fixture_path, fixture_device, read_image_range};
 use fs_squashfs::salvage::Salvage;
 use fs_squashfs::salvage_read::{MissingPolicy, RangeSource, WalkEnd};
 use fs_squashfs::Volume;
 
 #[test]
 fn every_file_materializes_as_the_strict_reader_reads_it() {
-    let bytes = fixture_bytes();
-    let volume = Volume::open(MemDev::arc(bytes.clone())).unwrap();
+    let volume = Volume::open(fixture_device()).unwrap();
     let fs = volume.filesystem().unwrap();
     let salvage = Salvage::new(&volume);
     let scan = salvage.find_candidates();
@@ -53,7 +52,7 @@ fn every_file_materializes_as_the_strict_reader_reads_it() {
                 assert_eq!(n as u64, e.length, "read_extent stays inside the extent");
                 assert_eq!(
                     &raw[..n],
-                    &bytes[e.offset as usize..(e.offset + e.length) as usize]
+                    &read_image_range(&basic_fixture_path(), e.offset, e.length as usize)[..]
                 );
             }
         }
