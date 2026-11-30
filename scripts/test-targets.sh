@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # test-targets.sh unit|images|oracle|kernel|all — print the `cargo test`
-# target arguments for one tier of the suite.
+# target and libtest arguments for one tier of the suite.
 #
 #   unit    the library, the binaries, and every tests/*.rs that reaches
 #           neither a fixture nor the VM: no tool, no kernel, no harness
@@ -11,7 +11,7 @@
 #   oracle  every tests/*.rs that runs a squashfs-tools tool (in the VM)
 #   kernel  every tests/*.rs that mounts one of our images with the real
 #           kernel (in the VM)
-#   all     every target the four tiers above cover, in one selection:
+#   all     every test the four tiers above cover, in one selection:
 #           what `chore test:native` runs once as the whole suite, and
 #           what the in-guest suite runs. NOT a bare `cargo test`, so a
 #           tier deliberately left out of `all` stays out of both.
@@ -59,40 +59,52 @@ HOST="$FIXTURE|$TOOL|$KERNEL"
 VM="$TOOL|$KERNEL"
 
 tier="${1:-}"
-args=()
+case "$tier" in
+    unit|images|oracle|kernel|all) ;;
+    *) echo "usage: test-targets.sh unit|images|oracle|kernel|all" >&2; exit 2 ;;
+esac
+
+filters=()
 for f in "$REPO"/tests/*.rs; do
     name="$(basename "$f" .rs)"
+    # The shared executable and the isolated fuzz watchdog are Cargo
+    # targets. Only the modules inside the shared executable get filters.
+    case "$name" in main|fuzz_decoders) continue ;; esac
+    if ! grep -Fxq "mod $name;" "$REPO/tests/main.rs"; then
+        echo "test-targets.sh: register $name in tests/main.rs." >&2
+        exit 1
+    fi
     case "$tier" in
-        all) args+=(--test "$name") ;;
-        unit) grep -qE "$HOST" "$f" || args+=(--test "$name") ;;
+        unit)
+            # Keep the library, CLI, support crate, and isolated fuzz
+            # tests. Filter out only host-dependent integration modules.
+            if grep -qE "$HOST" "$f"; then filters+=(--skip "$name::"); fi
+            ;;
         images)
             if grep -qE "$FIXTURE" "$f" && ! grep -qE "$VM" "$f"; then
-                args+=(--test "$name")
+                filters+=("$name::")
             fi
             ;;
         oracle)
             if grep -qE "$TOOL" "$f" && ! grep -qE "$KERNEL" "$f"; then
-                args+=(--test "$name")
+                filters+=("$name::")
             fi
             ;;
-        kernel) grep -qE "$KERNEL" "$f" && args+=(--test "$name") ;;
-        *) echo "usage: test-targets.sh unit|images|oracle|kernel|all" >&2; exit 2 ;;
+        kernel)
+            if grep -qE "$KERNEL" "$f"; then filters+=("$name::"); fi
+            ;;
     esac
 done
 
-# A SELECTION THAT CAME OUT EMPTY IS A MISTAKE, NOT A TIER WITH NOTHING
-# IN IT. `cargo test` with no --test argument runs EVERY target, so an
-# empty selection does not run nothing — it runs everything, in a tier
-# whose budget and floor were measured for a handful of files. That is the
-# opposite of quiet and the opposite of correct.
-if [ "${#args[@]}" -eq 0 ] && [ "$tier" != unit ]; then
-    echo "test-targets.sh: the '$tier' selection matched no test file." >&2
-    echo "                 A renamed helper is the usual cause: this script greps" >&2
-    echo "                 tests/*.rs for the ways in that tests/test_contract.rs" >&2
-    echo "                 allows, so renaming one without updating both leaves a" >&2
-    echo "                 tier that would run the whole suite instead." >&2
-    exit 1
-fi
+# Without a positive filter, libtest would run the entire executable.
+case "$tier" in
+    images|oracle|kernel)
+        if [ "${#filters[@]}" -eq 0 ]; then
+            echo "test-targets.sh: the '$tier' selection matched no test module." >&2
+            exit 1
+        fi
+        ;;
+esac
 
 # EVERY CRATE IN THE TREE, NOT JUST THE ONE. `tests/support` is a path
 # dev-dependency rather than a workspace member, so `cargo test` and
@@ -109,7 +121,7 @@ fi
 CRATES=(-p rust-fs-squashfs -p fs-squashfs-test-support)
 
 case "$tier" in
-    unit) printf '%s\n' "${CRATES[@]}" --lib --bins "${args[@]}" -- --skip needs_host:: ;;
-    all) printf '%s\n' "${CRATES[@]}" --lib --bins "${args[@]}" ;;
-    *) printf '%s\n' "${args[@]}" ;;
+    unit) printf '%s\n' "${CRATES[@]}" --lib --bins --test integration --test fuzz_decoders -- --skip needs_host:: "${filters[@]}" ;;
+    all) printf '%s\n' "${CRATES[@]}" --lib --bins --test integration --test fuzz_decoders ;;
+    *) printf '%s\n' --test integration -- "${filters[@]}" ;;
 esac

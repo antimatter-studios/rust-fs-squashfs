@@ -1,6 +1,4 @@
-mod common;
-
-use common::{basic_big_bin, fixture_bytes, MemDev};
+use crate::common::{basic_big_bin, fixture_bytes, MemDev};
 use fs_core::layers::salvage::{Extent, Plan, PlanStep, SalvageAdapter};
 use fs_core::layers::{OpenVolume, PrimitiveAPI};
 use fs_core::BlockRead;

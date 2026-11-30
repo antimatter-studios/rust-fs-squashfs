@@ -2,9 +2,7 @@
 //! entries agree with the strict readers on an intact image, and a damaged
 //! table loses only its own entries while the strict open refuses it.
 
-mod common;
-
-use common::{fixture_bytes, MemDev};
+use crate::common::{fixture_bytes, MemDev};
 use fs_squashfs::indirect::{export_entry, fragment_entry, id_entry};
 use fs_squashfs::{table, DamageKind, Filesystem, Volume};
 

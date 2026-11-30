@@ -1,12 +1,8 @@
 //! Names and every value come from Linux's mounted reference image.
 //! Hex transport preserves invalid UTF-8, NUL values and empty values.
 
-mod cli_support;
-#[path = "common/mod.rs"]
-mod common;
-
-use cli_support::*;
-use common::{append_image_with_prefix, assert_images_equal, snapshot_image};
+use crate::cli_support::*;
+use crate::common::{append_image_with_prefix, assert_images_equal, snapshot_image};
 use fs_squashfs_test_support::{guest_kernel_read, mksquashfs_from_guest_tree, ScratchDir};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;

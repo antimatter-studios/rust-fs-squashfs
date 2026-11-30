@@ -3,9 +3,7 @@
 //! block damaged the others still do, while that one is missing -- never
 //! zeros.
 
-mod common;
-
-use common::{fixture_bytes, read_whole_file, MemDev};
+use crate::common::{fixture_bytes, read_whole_file, MemDev};
 use fs_squashfs::data::{BlockContent, BlockSource};
 use fs_squashfs::{DamageKind, Volume};
 

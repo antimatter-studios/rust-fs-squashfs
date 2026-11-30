@@ -5,9 +5,7 @@
 //! `volume.rs` has the same corruptions over the committed fixture; this
 //! is the independent half, on an image `mksquashfs` made.
 
-mod common;
-
-use common::{dir, file, pattern, MemDev};
+use crate::common::{self, dir, file, pattern, MemDev};
 use fs_squashfs::Volume;
 use fs_squashfs_test_support::{guest_kernel_refusal, guest_kernel_report, ScratchDir};
 

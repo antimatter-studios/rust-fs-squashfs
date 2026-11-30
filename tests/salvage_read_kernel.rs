@@ -7,9 +7,7 @@
 //! the kernel cannot read, and the damage audit must name both corrupted
 //! blocks.
 
-mod common;
-
-use common::{dir, file};
+use crate::common::{self, dir, file};
 use fs_core::layers::salvage::{Extent, SalvageAdapter};
 use fs_core::layers::{OpenVolume, PrimitiveAPI};
 use fs_squashfs::data::BlockSource;

@@ -2,9 +2,7 @@
 //! fixture: on an intact image every record agrees with the strict reader,
 //! and a directory inode's parent is the directory that lists it.
 
-mod common;
-
-use common::{fixture_bytes, MemDev};
+use crate::common::{fixture_bytes, MemDev};
 use fs_squashfs::records::{inode_at, listing_at};
 use fs_squashfs::{Inode, Volume};
 

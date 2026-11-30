@@ -12,9 +12,7 @@
 //! chore test:oracle
 //! ```
 
-mod common;
-
-use common::*;
+use crate::common::*;
 
 const BIG_LEN: usize = 20000;
 

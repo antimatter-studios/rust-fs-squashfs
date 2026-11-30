@@ -15,8 +15,7 @@
 //!
 //! Needs `mksquashfs` to build the fixture, and skips without it.
 
-mod common;
-use common::{build_with_mksquashfs, dir, file, pattern, symlink, Node};
+use crate::common::{self, build_with_mksquashfs, dir, file, pattern, symlink, Node};
 
 use fs_squashfs::Filesystem;
 

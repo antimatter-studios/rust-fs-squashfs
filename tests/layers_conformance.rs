@@ -1,9 +1,7 @@
 //! rust-fs-core's conformance helpers over this crate's layers, on the
 //! committed fixture and damaged copies of it.
 
-mod common;
-
-use common::{basic_big_bin, fixture_bytes, MemDev};
+use crate::common::{basic_big_bin, fixture_bytes, MemDev};
 use fs_core::layers::conformance::salvage::{self as salvage_set, Damaged, Driver, Evidence};
 use fs_core::layers::conformance::{self, Expected, Limits};
 use fs_core::layers::salvage::DamageKind;

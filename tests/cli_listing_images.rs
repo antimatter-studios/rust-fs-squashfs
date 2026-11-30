@@ -1,8 +1,5 @@
-mod cli_support;
-mod common;
-
-use cli_support::*;
-use common::basic_fixture_path;
+use crate::cli_support::*;
+use crate::common::basic_fixture_path;
 use std::process::Output;
 
 fn listing_paths(output: &Output) -> Vec<String> {

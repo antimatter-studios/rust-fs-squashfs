@@ -11,11 +11,8 @@
 //! over: `info` is `get`, `cat` is `read`, `readlink` is a symlink entry's
 //! `target`.
 
-mod cli_support;
-mod common;
-
-use cli_support::*;
-use common::{basic_big_bin, basic_fixture_path, embed_at_offset, fixture_bytes};
+use crate::cli_support::*;
+use crate::common::{self, basic_big_bin, basic_fixture_path, embed_at_offset, fixture_bytes};
 use std::process::Output;
 
 fn fixture() -> String {

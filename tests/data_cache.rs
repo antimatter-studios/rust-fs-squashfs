@@ -12,8 +12,7 @@
 //! image's single fragment block, which `/hello.txt` and `/sub/note.md`
 //! also live in.
 
-mod common;
-use common::{basic_big_bin, basic_fixture_path};
+use crate::common::{basic_big_bin, basic_fixture_path};
 
 use fs_core::{CountingDevice, FileDevice};
 use fs_squashfs::{Filesystem, Inode};

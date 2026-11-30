@@ -22,8 +22,7 @@
 //!
 //! Needs `mksquashfs`, and skips without it.
 
-mod common;
-use common::{dir, file, symlink, ImageArtifact, Node};
+use crate::common::{self, dir, file, symlink, ImageArtifact, Node};
 
 use fs_squashfs::Filesystem;
 use fs_squashfs_test_support::oracle;

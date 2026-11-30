@@ -2,9 +2,7 @@
 //! OS file offsets and blocking FIFOs expose accidental I/O independently
 //! of the filesystem parser. These tests need no fixture or external tool.
 
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use std::fs::File;
 use std::io::Seek;
 use std::path::{Path, PathBuf};

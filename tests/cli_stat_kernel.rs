@@ -2,9 +2,7 @@
 //! kernel inode and the reference unpacker in the harness VM. No parser
 //! or fixture builder from this crate supplies the expected metadata.
 
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_squashfs_test_support::{guest_kernel_read, mksquashfs_from_guest_tree, ScratchDir};
 use std::os::unix::ffi::OsStrExt;
 

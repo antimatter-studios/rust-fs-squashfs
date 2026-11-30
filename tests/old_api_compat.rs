@@ -1,8 +1,6 @@
 #![allow(deprecated)]
 
-mod common;
-
-use common::{fixture_bytes, MemDev};
+use crate::common::{fixture_bytes, MemDev};
 use fs_squashfs::salvage::Salvage;
 use fs_squashfs::salvage_read::MissingPolicy;
 use fs_squashfs::{Filesystem, Volume};

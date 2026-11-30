@@ -1,12 +1,4 @@
-//! Shared helpers for integration tests.
-//!
-//! Lives in `tests/common/mod.rs` so every `tests/*.rs` integration file
-//! can `mod common;` and reuse it without each test crate getting its own
-//! duplicate copy.
-//!
-//! Each integration test compiles `common/` independently and uses only a
-//! subset of the helpers, so a few "unused" warnings are expected --
-//! silenced at module scope rather than per item.
+//! Shared helpers for the combined integration-test executable.
 
 #![allow(dead_code)]
 

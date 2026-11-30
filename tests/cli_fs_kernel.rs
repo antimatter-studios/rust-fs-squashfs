@@ -4,9 +4,7 @@
 //! what `fs.squashfs read` returns; every symlink target and every type
 //! the kernel reports is the one `fs.squashfs ls` lists.
 
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_squashfs_test_support::{
     guest_kernel_report, mksquashfs_from_guest_tree, sha256_hex, ScratchDir,
 };

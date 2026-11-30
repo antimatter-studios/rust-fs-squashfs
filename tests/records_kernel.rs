@@ -9,9 +9,7 @@
 //!
 //! [`records::inode_at`]: fs_squashfs::records::inode_at
 
-mod common;
-
-use common::{dir, file, Node};
+use crate::common::{self, dir, file, Node};
 use fs_squashfs::records::inode_at;
 use fs_squashfs::Volume;
 use fs_squashfs_test_support::{guest_kernel_read, ScratchDir};

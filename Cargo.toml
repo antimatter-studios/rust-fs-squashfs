@@ -2,6 +2,7 @@
 name = "rust-fs-squashfs"
 version = "0.4.0"
 edition = "2021"
+autotests = false
 license = "MIT"
 description = "Pure-Rust SquashFS (read-only) filesystem driver. Clean-room implementation; reads SquashFS 4.0 images with every standard compressor (gzip, xz, lz4, zstd, lzo). Exposes a C ABI (fs_squashfs_*) suitable for FFI from C/C++/Swift/Go/etc."
 repository = "https://github.com/antimatter-studios/rust-fs-squashfs"
@@ -15,6 +16,16 @@ exclude = ["fuzz"]
 # a release exists under the new one (rust-fs-core's semver-check.sh).
 [package.metadata.semver]
 former-name = "am-fs-squashfs"
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+# The fuzz watchdog changes the process-wide panic hook and exits the
+# process on a hang, so it needs its own harness.
+[[test]]
+name = "fuzz_decoders"
+path = "tests/fuzz_decoders.rs"
 
 [lib]
 name = "fs_squashfs"
@@ -136,6 +147,9 @@ lto = true
 codegen-units = 1
 opt-level = 3
 panic = "unwind"  # required for catch_unwind at the FFI boundary (see src/capi.rs)
+
+[profile.test]
+debug = "line-tables-only"
 
 [profile.test-opt]
 inherits = "release"

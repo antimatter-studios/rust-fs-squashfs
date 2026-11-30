@@ -17,12 +17,10 @@
 //!   /sub/deep/big.bin = 20000 bytes of the LCG pattern
 //!       → 4 full 4096-byte blocks (16384) + a 3616-byte tail fragment.
 
-mod common;
-
 use std::ffi::{c_void, CString};
 
-use common::{
-    basic_big_bin, basic_fixture_path, embed_at_offset, fixture_bytes, fs_core_handle, MemDev,
+use crate::common::{
+    self, basic_big_bin, basic_fixture_path, embed_at_offset, fixture_bytes, fs_core_handle, MemDev,
 };
 use fs_squashfs::capi::*;
 
