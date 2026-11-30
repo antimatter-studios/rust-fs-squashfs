@@ -1,4 +1,4 @@
-use crate::common::{basic_big_bin, fixture_bytes, MemDev};
+use crate::common::{basic_big_bin, basic_fixture_path, fixture_device, read_image_range};
 use fs_core::layers::salvage::{Extent, Plan, PlanStep, SalvageAdapter};
 use fs_core::layers::{OpenVolume, PrimitiveAPI};
 use fs_core::BlockRead;
@@ -32,8 +32,7 @@ impl BlockRead for DamagedDevice {
 
 #[test]
 fn damaged_data_is_reported_and_other_files_remain_recoverable() {
-    let image = fixture_bytes();
-    let original = MemDev::arc(image.clone());
+    let original = fixture_device();
     let fs = Filesystem::open(original.clone()).unwrap();
     let big = fs.lookup_path("/sub/deep/big.bin").unwrap();
     let hello = fs.lookup_path("/hello.txt").unwrap();
@@ -116,8 +115,11 @@ fn damaged_data_is_reported_and_other_files_remain_recoverable() {
             .unwrap(),
         raw.len()
     );
-    let raw_start = walk.extents[0].source.offset as usize;
-    assert_eq!(raw, image[raw_start..raw_start + raw.len()]);
+    let raw_start = walk.extents[0].source.offset;
+    assert_eq!(
+        raw,
+        read_image_range(&basic_fixture_path(), raw_start, raw.len())
+    );
     let mut output = Vec::new();
     adapter
         .materialize(&*damaged, &Plan::new(steps), &mut output)

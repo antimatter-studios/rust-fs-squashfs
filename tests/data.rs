@@ -3,7 +3,7 @@
 //! block damaged the others still do, while that one is missing -- never
 //! zeros.
 
-use crate::common::{fixture_bytes, read_whole_file, MemDev};
+use crate::common::{basic_fixture_path, fixture_device, image_volume_sized, read_whole_file};
 use fs_squashfs::data::{BlockContent, BlockSource};
 use fs_squashfs::{DamageKind, Volume};
 
@@ -30,7 +30,7 @@ fn assemble(volume: &Volume, path: &str) -> (Vec<u8>, Vec<(u64, BlockContent)>) 
 
 #[test]
 fn every_file_reads_back_block_by_block_as_the_strict_reader_reads_it() {
-    let volume = Volume::open(MemDev::arc(fixture_bytes())).unwrap();
+    let volume = Volume::open(fixture_device()).unwrap();
     let fs = volume.filesystem().unwrap();
     for path in [
         "/hello.txt",
@@ -63,8 +63,7 @@ fn every_file_reads_back_block_by_block_as_the_strict_reader_reads_it() {
 
 #[test]
 fn a_block_past_the_end_of_a_cut_image_is_missing_and_the_others_still_read() {
-    let bytes = fixture_bytes();
-    let volume = Volume::open(MemDev::arc(bytes.clone())).unwrap();
+    let volume = Volume::open(fixture_device()).unwrap();
     let fs = volume.filesystem().unwrap();
     let big = fs.lookup_path("/sub/deep/big.bin").unwrap();
     let intact = read_whole_file(&fs, "/sub/deep/big.bin");
@@ -72,11 +71,9 @@ fn a_block_past_the_end_of_a_cut_image_is_missing_and_the_others_still_read() {
     let (at, len) = blocks[2].source.extent().expect("block 2 is stored");
 
     // Cut the image part-way through block 2.
-    let cut = bytes[..(at + len / 2) as usize].to_vec();
-    let volume = Volume::open(MemDev::arc(cut)).unwrap();
-    let frags = Volume::open(MemDev::arc(bytes.clone()))
-        .unwrap()
-        .fragment_table();
+    let cut = image_volume_sized(&basic_fixture_path(), at + len / 2);
+    let volume = Volume::open(cut.read_only()).unwrap();
+    let frags = Volume::open(fixture_device()).unwrap().fragment_table();
     for block in &blocks {
         let content = volume.read_file_block(&frags, block);
         let range = block.file_offset as usize..(block.file_offset + block.len) as usize;

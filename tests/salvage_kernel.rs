@@ -12,12 +12,14 @@
 use crate::common::{self, dir, file, Node};
 use fs_core::layers::salvage::{Extent, SalvageAdapter};
 use fs_core::layers::{OpenVolume, PrimitiveAPI};
+use fs_core::BlockRead;
 use fs_squashfs::layers::SquashfsVolume;
 use fs_squashfs::records::inode_at;
 use fs_squashfs::salvage::Salvage;
 use fs_squashfs::Volume;
-use fs_squashfs_test_support::{guest_kernel_read, ScratchDir};
+use fs_squashfs_test_support::guest_kernel_read;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 fn many_files() -> Node {
     let sub = |base: usize| {
@@ -37,7 +39,7 @@ fn many_files() -> Node {
 #[test]
 fn salvage_finds_every_file_the_kernel_reaches_and_the_ones_it_cannot() {
     let art = common::build_with_mksquashfs("gzip", &many_files());
-    let fs = common::open_image(art.bytes.clone());
+    let fs = art.open();
     let root = fs.root_inode().unwrap();
     let mut files: BTreeMap<String, (u64, u32)> = BTreeMap::new();
     let mut b_ref = 0;
@@ -57,13 +59,13 @@ fn salvage_finds_every_file_the_kernel_reaches_and_the_ones_it_cannot() {
     }
 
     // Corrupt the inode-table block holding b's inode.
-    let intact = Volume::open(common::MemDev::arc(art.bytes.clone())).unwrap();
+    let intact = Volume::open(art.device()).unwrap();
     let directory_blocks = intact.directory_table();
     assert!(directory_blocks.blocks.len() > 1);
-    let mut directory_damage = art.bytes.clone();
+    let directory_damage = art.copy();
     let directory_at = directory_blocks.blocks[0].offset;
-    directory_damage[directory_at as usize..directory_at as usize + 2].fill(0);
-    let directory_source = common::MemDev::arc(directory_damage);
+    directory_damage.write(directory_at, &[0, 0]);
+    let directory_source: Arc<dyn BlockRead> = directory_damage.read_only();
     let directory_volume = SquashfsVolume::open_for_salvage(directory_source.clone()).unwrap();
     let directory_adapter = directory_volume.adapter().unwrap();
     let mut directory_candidates = Vec::new();
@@ -113,13 +115,17 @@ fn salvage_finds_every_file_the_kernel_reaches_and_the_ones_it_cannot() {
         "the root must survive for the kernel to mount"
     );
     assert!(target.compressed());
-    let at = target.offset as usize + 2;
-    let mut bytes = art.bytes.clone();
-    for x in &mut bytes[at + 8..at + 40] {
+    let at = target.offset + 2;
+    // The damaged copy sits beside the image, where the kernel in the
+    // guest can mount it.
+    let image = art.copy();
+    let mut stored = image.read(at + 8, 32);
+    for x in &mut stored {
         *x ^= 0x5A;
     }
+    image.write(at + 8, &stored);
 
-    let damaged = Volume::open(common::MemDev::arc(bytes.clone())).unwrap();
+    let damaged = Volume::open(image.read_only()).unwrap();
     let salvage = Salvage::new(&damaged);
     let scan = salvage.find_candidates();
     let numbers: BTreeSet<u32> = scan.candidates.iter().map(|c| c.inode_number()).collect();
@@ -127,7 +133,7 @@ fn salvage_finds_every_file_the_kernel_reaches_and_the_ones_it_cannot() {
     let tree = salvage.rebuild_tree(&scan.candidates);
     let orphans: BTreeSet<u64> = tree.orphans().map(|n| n.inode_ref).collect();
 
-    let source = common::MemDev::arc(bytes.clone());
+    let source: Arc<dyn BlockRead> = image.read_only();
     let shared = SquashfsVolume::open_for_salvage(source.clone()).unwrap();
     let adapter = shared.adapter().unwrap();
     let mut candidates = Vec::new();
@@ -194,16 +200,13 @@ fn salvage_finds_every_file_the_kernel_reaches_and_the_ones_it_cannot() {
     );
 
     // The kernel: which paths it can stat, by inode number.
-    let scratch = ScratchDir::new("salvage-kernel");
-    let image = scratch.join("damaged.sqfs");
-    std::fs::write(&image, &bytes).unwrap();
     let mut script = String::from("cd \"$MNT\"\nwhile IFS= read -r p; do\n  if n=$(stat -c %i \"$p\" 2>/dev/null); then echo \"$n $p\"; fi\ndone <<'PATHS'\n");
     for p in files.keys() {
         script.push_str(p);
         script.push('\n');
     }
     script.push_str("PATHS\n");
-    let out = guest_kernel_read(image.to_str().unwrap(), &script);
+    let out = guest_kernel_read(image.path().to_str().unwrap(), &script);
     assert!(
         out.status.success(),
         "{}",

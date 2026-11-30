@@ -5,9 +5,10 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use fs_core::{BlockDevice, BlockRead};
+use fs_core::test_support::FileVolume;
+use fs_core::{BlockDevice, BlockRead, FileDevice};
 use fs_squashfs::Filesystem;
 // The ONLY way to a squashfs-tools oracle or to the kernel: both live in
 // the fs-linux-test-harness guest, and this crate fails rather than skips
@@ -105,65 +106,94 @@ pub fn write_image_range(path: &Path, offset: u64, bytes: &[u8]) {
     file.write_all(bytes).expect("write image range");
 }
 
-/// In-memory `BlockRead` impl backed by a `Vec<u8>`. Owned via
-/// `Mutex<Vec<u8>>` so the device is `Send + Sync`.
-pub struct MemDev(Mutex<Vec<u8>>);
+// ---- images on disk ----------------------------------------------------
+//
+// DISK IMAGES LIVE ON DISK. A test opens an image as a `FileDevice` and
+// reads it a structure at a time; it never holds a whole image, or a copy of
+// one, in memory. A damaged variant is a `FileVolume` -- a sparse copy in a
+// file -- with the damage written into it. libtest runs many tests at once,
+// and an image held in memory is held once per test for as long as the test
+// runs. tests/test_contract.rs refuses an in-memory device or a whole-image
+// read coming back.
 
-impl MemDev {
-    pub fn new(bytes: Vec<u8>) -> Self {
-        MemDev(Mutex::new(bytes))
-    }
-
-    /// Construct an `Arc<dyn BlockRead>` from raw bytes -- the shape
-    /// `Filesystem::open` wants.
-    pub fn arc(bytes: Vec<u8>) -> Arc<dyn BlockRead> {
-        Arc::new(MemDev::new(bytes))
-    }
+/// The image file at `path`, as a read-only device.
+pub fn image_device(path: &Path) -> Arc<dyn BlockRead> {
+    Arc::new(
+        FileDevice::open(path).unwrap_or_else(|e| panic!("open image {}: {e}", path.display())),
+    )
 }
 
-impl BlockRead for MemDev {
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
-        let v = self.0.lock().unwrap();
-        let s = offset as usize;
-        // Saturating, for the same reason the crate itself saturates:
-        // an offset the image asked for can be absurd, and `s + len`
-        // then wraps to a small number that indexes real bytes. This
-        // double used a plain `+`, so a test feeding it `u64::MAX` —
-        // which is exactly what the crate now produces when a table
-        // offset saturates — panicked inside the harness instead of
-        // getting the short read the crate was waiting for.
-        let e = s.saturating_add(buf.len());
-        if s > v.len() || e > v.len() {
-            return Err(fs_core::Error::ShortRead {
-                offset,
-                want: buf.len(),
-                got: v.len().saturating_sub(s),
-            });
-        }
-        buf.copy_from_slice(&v[s..e]);
-        Ok(())
-    }
-    fn size_bytes(&self) -> u64 {
-        self.0.lock().unwrap().len() as u64
-    }
-}
-
-// SquashFS is read-only, so a `BlockDevice` impl that inherits the trait's
-// default (write returns `Err(ReadOnly)`) is all the fs_core handle path
-// needs. This lets a test wrap raw bytes into an `FsCoreDevice` handle and
-// drive `fs_squashfs_mount_with_fs_core_device` / the slice-mount path.
-impl BlockDevice for MemDev {}
-
-/// Open a SquashFS image given as raw bytes. Panics on parse failure --
+/// Open a SquashFS image from a file path. Panics on parse failure --
 /// integration tests are expected to feed valid images here.
-pub fn open_image(bytes: Vec<u8>) -> Filesystem {
-    Filesystem::open(MemDev::arc(bytes)).expect("filesystem open")
+pub fn open_image_path(path: &Path) -> Filesystem {
+    Filesystem::open(image_device(path)).expect("filesystem open")
 }
 
-/// Open a SquashFS image from a file path.
-pub fn open_image_path(path: &Path) -> Filesystem {
-    let bytes = std::fs::read(path).expect("read image file");
-    open_image(bytes)
+/// Open the SquashFS image a volume holds.
+pub fn open_volume(volume: &FileVolume) -> Filesystem {
+    Filesystem::open(volume.read_only()).expect("filesystem open")
+}
+
+/// The length of the image file at `path`.
+pub fn image_len(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .unwrap_or_else(|e| panic!("stat image {}: {e}", path.display()))
+        .len()
+}
+
+/// Write the image at `path` into `volume` from byte `at`, a mebibyte at a
+/// time.
+pub fn copy_image_into(volume: &FileVolume, at: u64, path: &Path) {
+    let mut input =
+        std::fs::File::open(path).unwrap_or_else(|e| panic!("open image {}: {e}", path.display()));
+    let mut chunk = vec![0; IMAGE_COMPARE_CHUNK];
+    let mut offset = at;
+    loop {
+        let read = input.read(&mut chunk).expect("read image chunk");
+        if read == 0 {
+            break;
+        }
+        volume.write(offset, &chunk[..read]);
+        offset += read as u64;
+    }
+}
+
+/// A copy of the image at `path` on disk, `len` bytes long: cut short when
+/// `len` is less than the image, zero-filled past it when more. The copy is
+/// the test's own to damage.
+pub fn image_volume_sized(path: &Path, len: u64) -> FileVolume {
+    let volume = FileVolume::new("squashfs", len);
+    let image = image_len(path);
+    if len >= image {
+        copy_image_into(&volume, 0, path);
+    } else {
+        let mut input = std::fs::File::open(path)
+            .unwrap_or_else(|e| panic!("open image {}: {e}", path.display()));
+        let mut offset = 0u64;
+        let mut chunk = vec![0; IMAGE_COMPARE_CHUNK];
+        while offset < len {
+            let want = (len - offset).min(IMAGE_COMPARE_CHUNK as u64) as usize;
+            input
+                .read_exact(&mut chunk[..want])
+                .expect("read image chunk");
+            volume.write(offset, &chunk[..want]);
+            offset += want as u64;
+        }
+    }
+    volume
+}
+
+/// A copy of the image at `path` on disk, the test's own to damage.
+pub fn image_volume(path: &Path) -> FileVolume {
+    image_volume_sized(path, image_len(path))
+}
+
+/// As [`image_volume`], in `dir`: a copy a squashfs-tools oracle or the
+/// kernel in the harness guest can open, when `dir` is a [`ScratchDir`].
+pub fn image_volume_in(dir: &Path, path: &Path) -> FileVolume {
+    let volume = FileVolume::in_dir(dir, "squashfs", image_len(path));
+    copy_image_into(&volume, 0, path);
+    volume
 }
 
 // ---- source-tree model -------------------------------------------------
@@ -250,9 +280,8 @@ fn materialize(path: &Path, node: &Node) {
 // so this cannot come back by accident.
 
 /// Build a SquashFS image with `mksquashfs -comp <comp>` from a `Node`
-/// tree. Returns the rendered image bytes alongside the tempdir keeping
-/// the source + image alive (for tools, e.g. `unsquashfs`, that want a
-/// path). Panics if `mksquashfs` fails.
+/// tree. Returns the image's path alongside the scratch directory keeping
+/// the source + image alive. Panics if `mksquashfs` fails.
 pub fn build_with_mksquashfs(comp: &str, tree: &Node) -> ImageArtifact {
     build_with_mksquashfs_args(comp, tree, &["-no-xattrs"])
 }
@@ -290,12 +319,7 @@ pub fn build_with_mksquashfs_args(comp: &str, tree: &Node, extra: &[&str]) -> Im
             String::from_utf8_lossy(&out.stdout),
         );
     }
-    let bytes = std::fs::read(&img).expect("read built image");
-    ImageArtifact {
-        bytes,
-        path: img,
-        _guard: dir,
-    }
+    ImageArtifact { path: img, dir }
 }
 
 /// Extract a single file from a SquashFS image via `unsquashfs` and return
@@ -344,12 +368,38 @@ exit "$status""#,
     std::fs::read(&out_path).expect("read the file unsquashfs extracted")
 }
 
-/// Wraps the bytes of a built image alongside the tempdir keeping its
-/// on-disk twin alive for tools that want a path.
+/// A built image on disk, alongside the scratch directory keeping it alive.
 pub struct ImageArtifact {
-    pub bytes: Vec<u8>,
     pub path: PathBuf,
-    _guard: ScratchDir,
+    dir: ScratchDir,
+}
+
+impl ImageArtifact {
+    /// The image as a read-only device.
+    pub fn device(&self) -> Arc<dyn BlockRead> {
+        image_device(&self.path)
+    }
+
+    /// The image, opened.
+    pub fn open(&self) -> Filesystem {
+        open_image_path(&self.path)
+    }
+
+    /// The image's length in bytes.
+    pub fn size(&self) -> u64 {
+        image_len(&self.path)
+    }
+
+    /// The `len` bytes at `offset`: a structure to inspect.
+    pub fn read(&self, offset: u64, len: usize) -> Vec<u8> {
+        read_image_range(&self.path, offset, len)
+    }
+
+    /// A copy of the image beside it, the test's own to damage, which a
+    /// squashfs-tools oracle or the kernel in the guest can open too.
+    pub fn copy(&self) -> FileVolume {
+        image_volume_in(self.dir.path(), &self.path)
+    }
 }
 
 /// Read an entire regular file out of the driver, by path, into a `Vec`.
@@ -399,10 +449,20 @@ pub fn basic_fixture_path() -> PathBuf {
     test_disks_dir().join("squashfs-basic.sqfs")
 }
 
-/// Raw bytes of the committed gzip fixture. Panics if the fixture is
-/// missing from the checkout.
-pub fn fixture_bytes() -> Vec<u8> {
-    std::fs::read(basic_fixture_path()).expect("read committed fixture")
+/// The committed gzip fixture as a read-only device. Panics if the fixture
+/// is missing from the checkout.
+pub fn fixture_device() -> Arc<dyn BlockRead> {
+    image_device(&basic_fixture_path())
+}
+
+/// A copy of the committed gzip fixture on disk, the test's own to damage.
+pub fn fixture_volume() -> FileVolume {
+    image_volume(&basic_fixture_path())
+}
+
+/// The committed gzip fixture's length in bytes.
+pub fn fixture_len() -> u64 {
+    image_len(&basic_fixture_path())
 }
 
 /// `pattern(20000)` — the exact bytes of `/sub/deep/big.bin` in the
@@ -414,19 +474,22 @@ pub fn basic_big_bin() -> Vec<u8> {
 
 // ---- fs_core handle plumbing (for the FFI mount paths) -----------------
 
-/// Wrap raw image bytes in an `FsCoreDevice` handle (read-only). The
-/// returned pointer is owned by the caller and must be freed with
+/// Open the image file at `path` as an `FsCoreDevice` handle (read-only).
+/// The returned pointer is owned by the caller and must be freed with
 /// `fs_core::ffi::fs_core_device_close`.
-pub fn fs_core_handle(bytes: Vec<u8>) -> *mut fs_core::ffi::FsCoreDevice {
-    let dev: Arc<dyn BlockDevice> = Arc::new(MemDev::new(bytes));
+pub fn fs_core_handle(path: &Path) -> *mut fs_core::ffi::FsCoreDevice {
+    let dev: Arc<dyn BlockDevice> = Arc::new(
+        FileDevice::open(path).unwrap_or_else(|e| panic!("open image {}: {e}", path.display())),
+    );
     fs_core::ffi::FsCoreDevice::into_handle(dev)
 }
 
-/// Embed `image` at byte offset `pad` inside a larger zero-padded buffer
-/// (simulating a partition inside a container image) and return the
-/// padded bytes plus the offset — the inputs to the slice-mount path.
-pub fn embed_at_offset(image: &[u8], pad: usize) -> (Vec<u8>, u64) {
-    let mut buf = vec![0u8; pad + image.len()];
-    buf[pad..].copy_from_slice(image);
-    (buf, pad as u64)
+/// Embed the image at `path` at byte offset `pad` inside a larger,
+/// zero-filled volume on disk (simulating a partition inside a container
+/// image) and return the volume plus the offset -- the inputs to the
+/// slice-mount path. The padding is sparse: it costs no disk and no memory.
+pub fn embed_at_offset(path: &Path, pad: u64) -> (FileVolume, u64) {
+    let volume = FileVolume::new("squashfs-embedded", pad + image_len(path));
+    copy_image_into(&volume, pad, path);
+    (volume, pad)
 }

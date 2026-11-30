@@ -44,7 +44,7 @@ fn tree() -> common::Node {
 fn every_path_the_kernel_lists_is_one_salvage_recovers_with_the_same_bytes() {
     for comp in ["gzip", "xz", "lz4", "zstd", "lzo"] {
         let art = common::build_with_mksquashfs(comp, &tree());
-        let volume = Volume::open(common::MemDev::arc(art.bytes.clone())).unwrap();
+        let volume = Volume::open(art.device()).unwrap();
         let salvage = Salvage::new(&volume);
         let scan = salvage.find_candidates();
         let tree = salvage.rebuild_tree(&scan.candidates);

@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::common::*;
+use fs_core::test_support::FileVolume;
 use fs_squashfs::{Error, Filesystem};
 
 // ===========================================================================
@@ -50,17 +51,22 @@ fn deep_path_lookup_on_committed_fixture() {
 
 /// `Filesystem::open` wrapped in `catch_unwind`: `Ok(Some(e))` on a clean
 /// error, `Ok(None)` if it surprisingly succeeded, `Err(_)` on a panic.
-fn open_classify(bytes: Vec<u8>) -> std::thread::Result<Option<Error>> {
+fn open_classify(img: FileVolume) -> std::thread::Result<Option<Error>> {
     std::panic::catch_unwind(move || {
-        let dev: Arc<dyn fs_core::BlockRead> = Arc::new(MemDev::new(bytes));
+        let dev: Arc<dyn fs_core::BlockRead> = img.read_only();
         Filesystem::open(dev).err()
     })
 }
 
+/// One byte of the image.
+fn rd_u8(img: &FileVolume, at: u64) -> u8 {
+    img.read(at, 1)[0]
+}
+
 #[test]
 fn flipped_magic_is_rejected_no_panic() {
-    let mut img = fixture_bytes();
-    img[0] ^= 0xFF; // magic at byte 0
+    let img = fixture_volume();
+    img.write(0, &[rd_u8(&img, 0) ^ 0xFF]); // magic at byte 0
     let err = open_classify(img)
         .expect("must not panic")
         .expect("must error");
@@ -72,13 +78,13 @@ fn flipped_magic_is_rejected_no_panic() {
 
 #[test]
 fn truncated_image_is_rejected_no_panic() {
-    let img = vec![0u8; 32]; // far too short for a 96-byte superblock
+    let img = FileVolume::new("squashfs-short", 32); // far too short for a 96-byte superblock
     assert!(open_classify(img).expect("must not panic").is_some());
 }
 
 #[test]
 fn all_zeros_image_is_rejected_no_panic() {
-    let img = vec![0u8; 4096];
+    let img = FileVolume::new("squashfs-zeros", 4096);
     let err = open_classify(img)
         .expect("must not panic")
         .expect("must error");
@@ -90,8 +96,8 @@ fn all_zeros_image_is_rejected_no_panic() {
 
 #[test]
 fn corrupt_block_log_is_rejected_no_panic() {
-    let mut img = fixture_bytes();
-    img[0x16] = 99; // block_log out of the 12..=20 range
+    let img = fixture_volume();
+    img.write(0x16, &[99]); // block_log out of the 12..=20 range
     let err = open_classify(img)
         .expect("must not panic")
         .expect("must error");
@@ -103,9 +109,9 @@ fn corrupt_block_log_is_rejected_no_panic() {
 
 #[test]
 fn unsupported_compression_id_is_rejected_no_panic() {
-    let mut img = fixture_bytes();
+    let img = fixture_volume();
     // compression_id at 0x14: 0xFFFF is not a known codec.
-    img[0x14..0x16].copy_from_slice(&0xFFFFu16.to_le_bytes());
+    img.write(0x14, &0xFFFFu16.to_le_bytes());
     let err = open_classify(img)
         .expect("must not panic")
         .expect("must error");
@@ -120,12 +126,12 @@ fn unsupported_compression_id_is_rejected_no_panic() {
 
 #[test]
 fn corrupt_root_inode_ref_is_handled_no_panic() {
-    let mut img = fixture_bytes();
+    let img = fixture_volume();
     // root_inode_ref at 0x20: a wildly out-of-range value must error on
     // the first root-inode read, not panic.
-    img[0x20..0x28].copy_from_slice(&0xFFFF_FFFF_FFFFu64.to_le_bytes());
+    img.write(0x20, &0xFFFF_FFFF_FFFFu64.to_le_bytes());
     let res: std::thread::Result<fs_squashfs::Result<()>> = std::panic::catch_unwind(move || {
-        let dev: Arc<dyn fs_core::BlockRead> = Arc::new(MemDev::new(img));
+        let dev: Arc<dyn fs_core::BlockRead> = img.read_only();
         let fs = Filesystem::open(dev)?;
         fs.root_inode().map(|_| ())
     });
@@ -145,16 +151,16 @@ fn corrupt_root_inode_ref_is_handled_no_panic() {
 // inode 0x4e9a < directory 0x4f10 < fragment 0x4f89 < export 0x4fb1 <
 // id 0x4fc3 < bytes_used 0x4fcb, inside a 20480-byte file.
 
-fn patch_u64(img: &mut [u8], at: usize, v: u64) {
-    img[at..at + 8].copy_from_slice(&v.to_le_bytes());
+fn patch_u64(img: &FileVolume, at: u64, v: u64) {
+    img.write(at, &v.to_le_bytes());
 }
 
-fn rd_u64(img: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(img[at..at + 8].try_into().unwrap())
+fn rd_u64(img: &FileVolume, at: u64) -> u64 {
+    u64::from_le_bytes(img.read(at, 8).try_into().unwrap())
 }
 
 /// Open must refuse with `BadSuperblock` naming `needle`.
-fn assert_refused(img: Vec<u8>, needle: &str) {
+fn assert_refused(img: FileVolume, needle: &str) {
     match open_classify(img).expect("must not panic") {
         Some(Error::BadSuperblock(why)) => assert!(
             why.contains(needle),
@@ -169,16 +175,16 @@ fn assert_refused(img: Vec<u8>, needle: &str) {
 /// cannot exceed the device it was read from.
 #[test]
 fn bytes_used_beyond_the_device_is_refused() {
-    let mut img = fixture_bytes();
-    patch_u64(&mut img, 0x28, 1 << 40);
+    let img = fixture_volume();
+    patch_u64(&img, 0x28, 1 << 40);
     assert_refused(img, "bytes_used");
 }
 
 /// The kernel refuses a minor version it does not know; so does this.
 #[test]
 fn an_unknown_minor_version_is_refused() {
-    let mut img = fixture_bytes();
-    img[0x1E..0x20].copy_from_slice(&1u16.to_le_bytes());
+    let img = fixture_volume();
+    img.write(0x1E, &1u16.to_le_bytes());
     assert_refused(img, "minor");
 }
 
@@ -186,23 +192,23 @@ fn an_unknown_minor_version_is_refused() {
 /// refused as a bad block size rather than as the wrong major version.
 #[test]
 fn a_version_3_superblock_is_refused_as_version_3() {
-    let mut img = fixture_bytes();
-    img[0x1C..0x1E].copy_from_slice(&3u16.to_le_bytes());
-    img[0x16] = 99;
+    let img = fixture_volume();
+    img.write(0x1C, &3u16.to_le_bytes());
+    img.write(0x16, &[99]);
     assert_refused(img, "4.x");
 }
 
 #[test]
 fn a_table_starting_past_bytes_used_is_refused() {
-    let mut img = fixture_bytes();
-    patch_u64(&mut img, 0x48, 1 << 40); // directory_table_start
+    let img = fixture_volume();
+    patch_u64(&img, 0x48, 1 << 40); // directory_table_start
     assert_refused(img, "table");
 }
 
 #[test]
 fn a_table_starting_inside_the_superblock_is_refused() {
-    let mut img = fixture_bytes();
-    patch_u64(&mut img, 0x40, 10); // inode_table_start
+    let img = fixture_volume();
+    patch_u64(&img, 0x40, 10); // inode_table_start
     assert_refused(img, "table");
 }
 
@@ -210,20 +216,20 @@ fn a_table_starting_inside_the_superblock_is_refused() {
 /// before the inode table.
 #[test]
 fn tables_out_of_order_are_refused() {
-    let mut img = fixture_bytes();
+    let img = fixture_volume();
     let inode_start = rd_u64(&img, 0x40);
-    patch_u64(&mut img, 0x48, inode_start - 1); // directory_table_start
+    patch_u64(&img, 0x48, inode_start - 1); // directory_table_start
     assert_refused(img, "order");
 }
 
 /// The root inode's block has to lie inside the inode table.
 #[test]
 fn a_root_inode_outside_the_inode_table_is_refused() {
-    let mut img = fixture_bytes();
+    let img = fixture_volume();
     let inode_start = rd_u64(&img, 0x40);
     let dir_start = rd_u64(&img, 0x48);
     let past = (dir_start - inode_start) << 16;
-    patch_u64(&mut img, 0x20, past); // root_inode_ref
+    patch_u64(&img, 0x20, past); // root_inode_ref
     assert_refused(img, "root");
 }
 
@@ -237,8 +243,8 @@ fn a_root_inode_outside_the_inode_table_is_refused() {
 /// normal option that removes it (#106).
 #[test]
 fn an_inode_count_the_inode_table_has_no_room_for_is_refused() {
-    let mut img = fixture_bytes();
-    img[0x04..0x08].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    let img = fixture_volume();
+    img.write(0x04, &0xFFFF_FFFFu32.to_le_bytes());
     assert_refused(img, "inode_count");
 }
 
@@ -247,9 +253,9 @@ fn an_inode_count_the_inode_table_has_no_room_for_is_refused() {
 /// count check.
 #[test]
 fn an_unbounded_inode_count_is_refused_on_a_no_exports_image() {
-    let mut img = fixture_bytes();
-    patch_u64(&mut img, 0x58, u64::MAX); // export_table_start = NO_TABLE
-    img[0x04..0x08].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    let img = fixture_volume();
+    patch_u64(&img, 0x58, u64::MAX); // export_table_start = NO_TABLE
+    img.write(0x04, &0xFFFF_FFFFu32.to_le_bytes());
     assert_refused(img, "inode_count");
 }
 
@@ -259,17 +265,17 @@ fn an_unbounded_inode_count_is_refused_on_a_no_exports_image() {
 /// could hold is accepted.
 #[test]
 fn an_inode_count_the_table_has_room_for_is_accepted() {
-    let mut img = fixture_bytes();
+    let img = fixture_volume();
     // No export table, so this bound is the only one the count meets
     // and the test cannot pass on somebody else's refusal.
-    patch_u64(&mut img, 0x58, u64::MAX);
+    patch_u64(&img, 0x58, u64::MAX);
     let inode_start = rd_u64(&img, 0x40);
     let dir_start = rd_u64(&img, 0x48);
     // The same arithmetic validate_against_device does: a metablock is
     // a 2-byte header and at least one byte on disk, and decompresses
     // to at most 8192 bytes, of which an inode is at least 16.
     let room = ((dir_start - inode_start) / 3) * (8192 / 16);
-    img[0x04..0x08].copy_from_slice(&(room as u32).to_le_bytes());
+    img.write(0x04, &(room as u32).to_le_bytes());
     assert!(
         open_classify(img).expect("must not panic").is_none(),
         "a count the table has room for must be accepted; only one it cannot \
@@ -281,7 +287,7 @@ fn an_inode_count_the_table_has_room_for_is_accepted() {
 /// still opens, so none of them passes by refusing everything.
 #[test]
 fn the_unpatched_fixture_still_opens() {
-    assert!(open_classify(fixture_bytes())
+    assert!(open_classify(fixture_volume())
         .expect("must not panic")
         .is_none());
 }
@@ -301,7 +307,7 @@ fn many_files_in_one_directory_gzip() {
         entries.push((name.as_str(), file(format!("contents-{i}\n").as_bytes())));
     }
     let art = build_with_mksquashfs("gzip", &dir(entries));
-    let fs = open_image(art.bytes);
+    let fs = art.open();
 
     // Every entry is listed.
     let listed = sorted_dir_names(&fs, "/");
@@ -327,7 +333,7 @@ fn deep_directory_chain_gzip() {
         )]);
     }
     let art = build_with_mksquashfs("gzip", &node);
-    let fs = open_image(art.bytes);
+    let fs = art.open();
 
     let mut path = String::new();
     for level in 0..DEPTH {
@@ -347,7 +353,7 @@ fn long_and_unicode_names_gzip() {
         ("file with spaces.txt", file(b"spaces\n")),
     ]);
     let art = build_with_mksquashfs("gzip", &tree);
-    let fs = open_image(art.bytes);
+    let fs = art.open();
 
     assert_eq!(read_whole_file(&fs, &format!("/{long_name}")), b"long\n");
     assert_eq!(
@@ -366,7 +372,7 @@ fn empty_files_and_dirs_gzip() {
         ("nonempty", dir(vec![("x", file(b"x\n"))])),
     ]);
     let art = build_with_mksquashfs("gzip", &tree);
-    let fs = open_image(art.bytes);
+    let fs = art.open();
 
     let zero = fs.lookup_path("/zero.bin").unwrap();
     assert_eq!(zero.file_size, 0);
@@ -410,7 +416,7 @@ fn varied_tree_all_compressors() {
 
     for comp in ["gzip", "xz", "lz4", "zstd", "lzo"] {
         let art = build_with_mksquashfs(comp, &tree);
-        let fs = open_image(art.bytes);
+        let fs = art.open();
         for (path, want) in &expected {
             let got = read_whole_file(&fs, path);
             assert_eq!(&got, want, "[{comp}] {path}");
@@ -433,8 +439,8 @@ fn varied_tree_all_compressors() {
 // ===========================================================================
 
 /// Set one little-endian `u64` field of the superblock.
-fn with_sb_u64(mut img: Vec<u8>, off: usize, value: u64) -> Vec<u8> {
-    img[off..off + 8].copy_from_slice(&value.to_le_bytes());
+fn with_sb_u64(img: FileVolume, off: u64, value: u64) -> FileVolume {
+    img.write(off, &value.to_le_bytes());
     img
 }
 
@@ -462,9 +468,9 @@ fn with_sb_u64(mut img: Vec<u8>, off: usize, value: u64) -> Vec<u8> {
 /// `Filesystem::open` and delete this paragraph. The cached path is the
 /// one every consumer takes, so leaving the workaround here after its
 /// cause is gone would quietly stop testing the default.
-fn walk_root(bytes: Vec<u8>) -> std::thread::Result<Result<(), Error>> {
+fn walk_root(img: FileVolume) -> std::thread::Result<Result<(), Error>> {
     std::panic::catch_unwind(move || {
-        let dev: Arc<dyn fs_core::BlockRead> = Arc::new(MemDev::new(bytes));
+        let dev: Arc<dyn fs_core::BlockRead> = img.read_only();
         let fs = Filesystem::open_with_cache(dev, 0)?;
         let root = fs.root_inode()?;
         fs.read_dir(&root)?;
@@ -482,7 +488,7 @@ fn walk_root(bytes: Vec<u8>) -> std::thread::Result<Result<(), Error>> {
 /// offset.
 #[test]
 fn an_absurd_inode_table_start_errors_rather_than_overflowing() {
-    let img = with_sb_u64(fixture_bytes(), 0x40, 0xffff_ff00_0000_0060);
+    let img = with_sb_u64(fixture_volume(), 0x40, 0xffff_ff00_0000_0060);
     let img = with_sb_u64(img, 0x20, 1u64 << 56); // root_inode_ref
     let err = walk_root(img)
         .expect("must not panic")
@@ -516,7 +522,7 @@ fn an_absurd_inode_table_start_errors_rather_than_overflowing() {
 #[test]
 fn an_absurd_directory_table_start_errors_at_the_offset_it_names() {
     let absurd = u64::MAX - 8;
-    let img = with_sb_u64(fixture_bytes(), 0x48, absurd);
+    let img = with_sb_u64(fixture_volume(), 0x48, absurd);
     let err = walk_root(img)
         .expect("must not panic")
         .expect_err("must not read a directory listing from an offset nothing points at");
@@ -536,7 +542,7 @@ fn an_absurd_directory_table_start_errors_at_the_offset_it_names() {
 /// above.
 #[test]
 fn the_untouched_fixture_still_mounts_and_lists() {
-    walk_root(fixture_bytes())
+    walk_root(fixture_volume())
         .expect("must not panic")
         .expect("the committed fixture is sound");
 }
@@ -546,7 +552,7 @@ fn the_untouched_fixture_still_mounts_and_lists() {
 // ===========================================================================
 
 /// Byte offset of `id_count` in the superblock.
-const ID_COUNT_OFF: usize = 0x1A;
+const ID_COUNT_OFF: u64 = 0x1A;
 
 /// An index past the id table is refused rather than answered as root.
 ///
@@ -567,7 +573,7 @@ const ID_COUNT_OFF: usize = 0x1A;
 /// ```
 #[test]
 fn an_id_index_past_the_table_is_refused_rather_than_answered_as_root() {
-    let good = open_image(fixture_bytes());
+    let good = open_image_path(&basic_fixture_path());
     let inode = good.lookup_path("/hello.txt").unwrap();
     assert_eq!(
         inode.gid_idx, 1,
@@ -577,9 +583,9 @@ fn an_id_index_past_the_table_is_refused_rather_than_answered_as_root() {
     assert_eq!(good.resolve_uid(inode.uid_idx).unwrap(), 501);
     assert_eq!(good.resolve_gid(inode.gid_idx).unwrap(), 20);
 
-    let mut bytes = fixture_bytes();
-    bytes[ID_COUNT_OFF..ID_COUNT_OFF + 2].copy_from_slice(&1u16.to_le_bytes());
-    let short = open_image(bytes);
+    let bytes = fixture_volume();
+    bytes.write(ID_COUNT_OFF, &1u16.to_le_bytes());
+    let short = open_volume(&bytes);
     let inode = short.lookup_path("/hello.txt").unwrap();
     assert_eq!(
         short.resolve_uid(inode.uid_idx).unwrap(),
@@ -617,7 +623,7 @@ fn every_table_layout_mksquashfs_writes_passes_the_superblock_checks() {
         for extra in layouts {
             for comp in ["gzip", "xz", "lz4", "zstd", "lzo"] {
                 let art = build_with_mksquashfs_args(comp, tree, extra);
-                let dev: Arc<dyn fs_core::BlockRead> = Arc::new(MemDev::new(art.bytes));
+                let dev: Arc<dyn fs_core::BlockRead> = art.device();
                 let fs = Filesystem::open(dev).unwrap_or_else(|e| {
                     panic!("mksquashfs -comp {comp} {extra:?} wrote an image this refuses: {e:?}")
                 });
