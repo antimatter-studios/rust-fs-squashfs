@@ -10,9 +10,7 @@
 //! intact ones, and `unsquashfs` -- which reads the fragment table whole
 //! -- must refuse the image.
 
-mod common;
-
-use common::{file, pattern, Node};
+use crate::common::{self, file, pattern, Node};
 use fs_squashfs::indirect::fragment_entry;
 use fs_squashfs::Volume;
 use fs_squashfs_test_support::{oracle, ScratchDir};

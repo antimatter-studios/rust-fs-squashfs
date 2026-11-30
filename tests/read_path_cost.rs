@@ -30,10 +30,9 @@
 //! the root's entries, then `a`'s, then `b`'s — and the next path does
 //! all of it again, for bytes that cannot change in a read-only archive.
 //!
-//! Needs `mksquashfs` to build the fixture, and skips without it.
+//! Builds the fixture with the pinned squashfs-tools in the harness VM.
 
-mod common;
-use common::{build_with_mksquashfs, dir, file, pattern, Node};
+use crate::common::{build_with_mksquashfs, dir, file, pattern, Node};
 
 use fs_core::{CountingDevice, FileDevice};
 use fs_squashfs::Filesystem;

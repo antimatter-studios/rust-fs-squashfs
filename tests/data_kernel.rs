@@ -9,9 +9,7 @@
 //!
 //! [`data::read_file_block`]: fs_squashfs::data::read_file_block
 
-mod common;
-
-use common::{dir, file};
+use crate::common::{self, dir, file};
 use fs_squashfs::data::{BlockContent, BlockSource};
 use fs_squashfs::Volume;
 use fs_squashfs_test_support::{guest_kernel_read, sha256_hex, ScratchDir};

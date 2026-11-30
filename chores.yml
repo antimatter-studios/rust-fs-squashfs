@@ -417,10 +417,10 @@ tasks:
   #
   # `tier.sh` fails a tier that PRINTS more than its budget; nothing
   # failed a tier that printed almost nothing because it RAN almost
-  # nothing. The tiers select their targets by grep in
+  # nothing. The tiers select their modules by grep in
   # `scripts/test-targets.sh`, so a helper renamed or a predicate edited
-  # empties a selection -- and `cargo test` with no matching target runs
-  # EVERY target rather than none, which is worse than either.
+  # empties a selection. The selector refuses an empty fixture or VM tier
+  # because libtest with no filters runs the entire executable.
   #
   # Each floor below is MEASURED and recorded with its tier. Each call
   # prints what it counted, so the numbers to raise them to are in the
@@ -444,7 +444,7 @@ tasks:
       # 300 lines and 16440 bytes were the build and the tests. It was 346
       # lines and 18103 bytes on run 39935270699 (2026-10-23), past the
       # 18000 it had before #195.
-      - 'EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit 450 23000 -- scripts/test.sh --locked $(scripts/test-targets.sh unit)'
+      - 'targets=$(scripts/test-targets.sh unit) && EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit 450 23000 -- scripts/test.sh --locked $targets'
       # 112 executed on 2026-09-28, after the tier grew to cover every
       # crate in the tree: the support crate's 9 tests had never run
       # anywhere (#110). Raised from 95 with that measurement.
@@ -460,7 +460,7 @@ tasks:
   test:images:
     desc: 'The tests that read a committed fixture but need no VM — what a host without KVM can still run'
     cmds:
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:images images 330 18000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh images)'
+      - 'targets=$(scripts/test-targets.sh images) && bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:images images 330 18000 -- scripts/test.sh --locked --profile test-opt $targets'
       # Measured 131 on 2026-11-02: all 129 baseline cases and two new
       # real-command listing tests over the committed reference image.
       - 'bash ../rust-fs-core/scripts/test-floor.sh images 131'
@@ -476,7 +476,7 @@ tasks:
     # `after_all` reaper is the net for a boot that never finished.
     cmds:
       - scripts/tools.sh --check
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:oracle oracle 1150 115000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh oracle) -- --show-output'
+      - 'targets=$(scripts/test-targets.sh oracle) && bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:oracle oracle 1150 115000 -- scripts/test.sh --locked --profile test-opt $targets --show-output'
       # 98: the 88 before, plus tests/cli_fs_oracle.rs's ten -- the tool
       # held to unsquashfs on every compressor and layout. A floor only goes up.
       - 'bash ../rust-fs-core/scripts/test-floor.sh oracle 98'
@@ -490,7 +490,7 @@ tasks:
     # corruption the kernel has to refuse.
     cmds:
       - scripts/tools.sh --check
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:kernel kernel 450 40000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh kernel) -- --show-output'
+      - 'targets=$(scripts/test-targets.sh kernel) && bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:kernel kernel 450 40000 -- scripts/test.sh --locked --profile test-opt $targets --show-output'
       # Xattr listing and every value add one guest-kernel case to the previous floor.
       # cli_export_kernel.rs adds two cases against Linux and unsquashfs.
       # cli_export_tree_kernel.rs adds three, the recursive export (#195).
@@ -560,7 +560,7 @@ tasks:
       - task: test:images
       - task: test:oracle
       - task: test:kernel
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored "test:native (whole suite, release)" suite 850 45000 -- scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh all)'
+      - 'targets=$(scripts/test-targets.sh all) && bash ../rust-fs-core/scripts/tier.sh --refuse-ignored "test:native (whole suite, release)" suite 850 45000 -- scripts/test.sh --locked --profile test-opt $targets'
       # 332 executed on 2026-09-28, for the same reason as unit's.
       # Raised from 295 with that measurement.
       # Xattr inspection adds one kernel case to the previous floor.

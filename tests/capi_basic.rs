@@ -11,11 +11,9 @@
 //! fixture, so the whole file runs under a plain `cargo test` — no
 //! squashfs-tools required.
 
-mod common;
-
 use std::ffi::{c_char, c_int, CStr, CString};
 
-use common::basic_fixture_path;
+use crate::common::basic_fixture_path;
 use fs_squashfs::capi::*;
 
 /// The committed fixture as a NUL-terminated path.

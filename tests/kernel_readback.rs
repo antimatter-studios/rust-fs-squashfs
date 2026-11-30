@@ -31,9 +31,7 @@
 //! owner, size, SHA-256, symlink target, device number and extended
 //! attributes for every path. A mismatch names the path and the field.
 
-mod common;
-
-use common::{dir, file, pattern, symlink};
+use crate::common::{self, dir, file, pattern, symlink};
 use fs_squashfs::Filesystem;
 use fs_squashfs_test_support::{
     guest_kernel_refusal, guest_kernel_report, mksquashfs_from_guest_tree, sha256_hex, ScratchDir,

@@ -1,11 +1,8 @@
 //! Recursive paths, types, sizes and identities checked against GNU find
 //! on Linux's mount of a reference-made image, inside the harness guest.
-mod cli_support;
-#[path = "common/mod.rs"]
-mod common;
 
-use cli_support::*;
-use common::{assert_images_equal, read_image_range, snapshot_image, write_image_range};
+use crate::cli_support::*;
+use crate::common::{assert_images_equal, read_image_range, snapshot_image, write_image_range};
 use fs_squashfs::{Filesystem, Inode};
 use fs_squashfs_test_support::{guest_kernel_read, mksquashfs_from_guest_tree, ScratchDir};
 use std::collections::BTreeMap;

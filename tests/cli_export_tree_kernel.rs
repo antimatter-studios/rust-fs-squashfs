@@ -11,12 +11,8 @@
 //! kernel's and unsquashfs's, and a file whose data cannot be read fails
 //! alone, without publishing or replacing anything.
 
-mod cli_support;
-#[path = "common/mod.rs"]
-mod common;
-
-use cli_support::*;
-use common::{append_image_with_prefix, assert_images_equal, snapshot_image};
+use crate::cli_support::*;
+use crate::common::{self, append_image_with_prefix, assert_images_equal, snapshot_image};
 use fs_core::FileDevice;
 use fs_squashfs::Filesystem;
 use fs_squashfs_test_support::{

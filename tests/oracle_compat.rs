@@ -15,9 +15,7 @@
 //! chore test:oracle
 //! ```
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use fs_squashfs_test_support::{mksquashfs_from_guest_tree, sha256_hex, ScratchDir};
 
 /// The fixture tree, shared across every compressor:

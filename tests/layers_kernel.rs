@@ -5,9 +5,7 @@
 //! the kernel lists, with the same type, size, SHA-256 and symlink
 //! target.
 
-mod common;
-
-use common::{dir, file, pattern, symlink};
+use crate::common::{self, dir, file, pattern, symlink};
 use fs_core::layers::conformance::{self, Expected, Limits};
 use fs_core::layers::{FileAPI, NodeKind, OpenVolume};
 use fs_squashfs::layers::SquashfsVolume;

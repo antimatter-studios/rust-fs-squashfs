@@ -4,9 +4,7 @@
 //!
 //! The kernel's verdict on the same corruptions is `volume_kernel.rs`.
 
-mod common;
-
-use common::{fixture_bytes, MemDev};
+use crate::common::{self, fixture_bytes, MemDev};
 use fs_squashfs::{DamageKind, Error, Filesystem, SuperblockRule, Volume};
 
 fn put(bytes: &mut [u8], at: usize, value: &[u8]) {

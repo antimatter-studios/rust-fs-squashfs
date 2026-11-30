@@ -17,8 +17,7 @@
 //!
 //! Needs `mksquashfs` and `unsquashfs`; skips without them, fails in CI.
 
-mod common;
-use common::{dir, file};
+use crate::common::{self, dir, file};
 
 use fs_squashfs::capi::*;
 use fs_squashfs_test_support::oracle;

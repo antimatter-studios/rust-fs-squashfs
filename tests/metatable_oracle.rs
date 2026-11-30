@@ -10,9 +10,7 @@
 //! whole before it lists anything -- must refuse the image it accepted
 //! intact.
 
-mod common;
-
-use common::{dir, file, Node};
+use crate::common::{self, dir, file, Node};
 use fs_squashfs::metatable::{MetablockState, TableWalk};
 use fs_squashfs::{Filesystem, Volume};
 use fs_squashfs_test_support::{oracle, ScratchDir};

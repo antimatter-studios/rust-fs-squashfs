@@ -11,8 +11,7 @@
 //! space, and one longer than 256 bytes so a length held in a byte, or a
 //! fixed-size buffer somewhere in the path, cannot pass.
 
-mod common;
-use common::{dir, file, symlink};
+use crate::common::{self, dir, file, symlink};
 
 use fs_squashfs::capi::*;
 use fs_squashfs_test_support::oracle;

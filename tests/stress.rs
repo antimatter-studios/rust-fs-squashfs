@@ -12,12 +12,10 @@
 //! The committed-fixture and malformed-image cases in the same file need
 //! no tool; the tiers are per file, so they ride along.
 
-mod common;
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use common::*;
+use crate::common::*;
 use fs_squashfs::{Error, Filesystem};
 
 // ===========================================================================

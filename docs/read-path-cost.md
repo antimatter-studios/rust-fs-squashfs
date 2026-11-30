@@ -133,7 +133,8 @@ exactly zero. A real image will not, and the line to watch then is
 ## How to take the measurement again
 
 ```sh
-cargo test --release --test read_path_cost -- --nocapture
+scripts/test.sh --profile test-opt --test integration -- read_path_cost:: --nocapture
 ```
 
-Needs `mksquashfs` on `PATH` to build the fixture, and skips without it.
+The fixture is built with the pinned squashfs-tools in the harness VM.
+Provision it with `chore siblings` and `chore tools`.

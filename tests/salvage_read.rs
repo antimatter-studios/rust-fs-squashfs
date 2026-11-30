@@ -2,9 +2,7 @@
 //! file materializes to exactly what the strict reader reads, its storage
 //! walks complete, and an audit finds no damage.
 
-mod common;
-
-use common::{fixture_bytes, MemDev};
+use crate::common::{fixture_bytes, MemDev};
 use fs_squashfs::salvage::Salvage;
 use fs_squashfs::salvage_read::{MissingPolicy, RangeSource, WalkEnd};
 use fs_squashfs::Volume;

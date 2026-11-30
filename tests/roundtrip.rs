@@ -17,8 +17,6 @@ use fs_core::{BlockRead, FileDevice};
 use fs_squashfs::Filesystem;
 use fs_squashfs_test_support::{oracle, ScratchDir};
 
-mod common;
-
 /// Deterministic pseudo-random bytes so the large file actually spans
 /// multiple compressed blocks (not a trivial run the codec collapses).
 fn pattern(len: usize) -> Vec<u8> {

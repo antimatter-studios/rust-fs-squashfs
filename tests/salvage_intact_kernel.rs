@@ -8,9 +8,7 @@
 //! same symlink target -- and salvage must place nothing the kernel does
 //! not list.
 
-mod common;
-
-use common::{dir, file, pattern, symlink};
+use crate::common::{self, dir, file, pattern, symlink};
 use fs_squashfs::salvage::{ClaimSource, Parent, Salvage};
 use fs_squashfs::salvage_read::MissingPolicy;
 use fs_squashfs::Volume;

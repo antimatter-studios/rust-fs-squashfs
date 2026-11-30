@@ -21,9 +21,8 @@
 //! Needs `mksquashfs` and `unsquashfs`, and skips without them -- except
 //! in CI, where `common::tool_available` fails instead.
 
-mod cli_support;
-mod common;
-use common::{dir, file, ImageArtifact};
+use crate::cli_support;
+use crate::common::{self, dir, file, ImageArtifact};
 
 use fs_squashfs_test_support::oracle;
 use std::collections::BTreeMap;

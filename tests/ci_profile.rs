@@ -42,15 +42,6 @@
 //! job. Those are pinned by
 //! `the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectures_through_chore`.
 //!
-//! # Why this is an integration test and not a module under `src/`
-//!
-//! Cargo discovers `tests/*.rs` on its own, so there is no declaration
-//! anywhere that can be deleted to switch this off. A guard living as a
-//! file under `src/` behind a `#[cfg(test)] mod` line has no such
-//! protection: lose the one line and the file stays, compiles into
-//! nothing, and asserts nothing, with no lint to say so. That happened
-//! once already on a sibling repository's version of this fix.
-//!
 //! # The other half: does the debug run actually ask anything
 //!
 //! A workflow or task file quoting a debug command inside the comment

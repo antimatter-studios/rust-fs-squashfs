@@ -17,9 +17,7 @@
 //!
 //! Every tool call runs in the harness VM.
 
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 use fs_squashfs_test_support::{mksquashfs_from_guest_tree, oracle, ScratchDir};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

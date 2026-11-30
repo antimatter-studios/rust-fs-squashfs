@@ -25,8 +25,7 @@
 //! attribute on a file — `setfattr` on Linux, `xattr` on macOS — and
 //! skips without them.
 
-mod common;
-use common::open_image_path;
+use crate::common::open_image_path;
 
 use fs_squashfs::Filesystem;
 use std::collections::BTreeMap;

@@ -9,9 +9,7 @@
 //! and those must be orphans in the rebuilt tree -- found, but placed by
 //! nothing that survives.
 
-mod common;
-
-use common::{dir, file, Node};
+use crate::common::{self, dir, file, Node};
 use fs_core::layers::salvage::{Extent, SalvageAdapter};
 use fs_core::layers::{OpenVolume, PrimitiveAPI};
 use fs_squashfs::layers::SquashfsVolume;

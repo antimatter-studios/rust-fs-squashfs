@@ -83,6 +83,7 @@ mkdir -p "$FS_SQUASHFS_TEST_TMPDIR"
 # also pick up any tier deliberately left out of `all`.
 echo "== in-guest suite: $(uname -srm), $(cargo --version)"
 started=$(date +%s)
-# shellcheck disable=SC2046  # the words are the target list
-scripts/test.sh --locked --profile test-opt $(scripts/test-targets.sh all) "$@"
+targets=$(scripts/test-targets.sh all)
+# shellcheck disable=SC2086  # the words are the target list
+scripts/test.sh --locked --profile test-opt $targets "$@"
 echo "== in-guest suite: $(( $(date +%s) - started ))s"

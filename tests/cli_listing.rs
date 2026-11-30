@@ -1,6 +1,4 @@
-mod cli_support;
-
-use cli_support::*;
+use crate::cli_support::*;
 
 #[test]
 fn recursive_listing_help_uses_the_shared_arguments_and_defaults() {

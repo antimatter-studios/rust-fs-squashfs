@@ -2,9 +2,7 @@
 //! inode is a candidate found all three ways, and the rebuilt tree is the
 //! tree the strict reader lists.
 
-mod common;
-
-use common::{fixture_bytes, MemDev};
+use crate::common::{fixture_bytes, MemDev};
 use fs_squashfs::salvage::{ClaimSource, Feature, Parent, Salvage};
 use fs_squashfs::Volume;
 
