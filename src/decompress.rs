@@ -368,4 +368,30 @@ mod tests {
             }
         }
     }
+
+    const PLAIN_XZ: &[u8] = include_bytes!("../tests/fixtures/xz-plain/hello.xz");
+    const PLAIN_XZ_BIN: &[u8] = include_bytes!("../tests/fixtures/xz-plain/hello.bin");
+
+    /// A plain (unfiltered) xz block decodes, and one whose footer names a
+    /// backward size too large to turn into a byte count is refused as
+    /// data, not computed on. `lzma_rs::xz_decompress` evaluated
+    /// `(backward_size + 1) << 2` on that u32, which panics where overflow
+    /// checks are on and wraps where they are off (#262).
+    #[test]
+    fn a_hostile_footer_backward_size_is_an_error() {
+        assert_eq!(
+            decompress(Compressor::Xz, PLAIN_XZ, 8192).unwrap(),
+            PLAIN_XZ_BIN
+        );
+        // The footer's last twelve bytes: CRC32, backward size, flags, magic.
+        let backward = PLAIN_XZ.len() - 8;
+        for size in [0x4000_0000u32, 0x7FFF_FFFF, 0xFFFF_FFFF] {
+            let mut stream = PLAIN_XZ.to_vec();
+            stream[backward..backward + 4].copy_from_slice(&size.to_le_bytes());
+            match decompress(Compressor::Xz, &stream, 8192) {
+                Err(e) => assert!(matches!(e, Error::BadMetadata(_)), "{size:#x}: {e:?}"),
+                Ok(out) => panic!("{size:#x}: a hostile footer decoded {} bytes", out.len()),
+            }
+        }
+    }
 }
