@@ -318,6 +318,34 @@ impl Oracle {
     /// Run it, and return what the tool did.
     #[track_caller]
     pub fn output(self) -> Output {
+        let (run, status) = self.execute();
+        let (stdout, stderr) = run.streams();
+        Output {
+            status,
+            stdout,
+            stderr,
+        }
+    }
+
+    pub(crate) fn listing(self) -> (Output, usize) {
+        let (run, status) = self.execute();
+        let entries = count_listing(&run.stdout).expect("count oracle listing entries");
+        let stdout = read_excerpt(&run.stdout).expect("read oracle listing excerpt");
+        let stderr = read_excerpt(&run.stderr).expect("read oracle error excerpt");
+        let _ = std::fs::remove_file(&run.stdout);
+        let _ = std::fs::remove_file(&run.stderr);
+        (
+            Output {
+                status,
+                stdout,
+                stderr,
+            },
+            entries,
+        )
+    }
+
+    #[track_caller]
+    fn execute(self) -> (Run, std::process::ExitStatus) {
         session();
         for argument in self.args.iter().filter_map(Arg::as_path) {
             self.check_path(argument);
@@ -338,14 +366,13 @@ impl Oracle {
                 String::from_utf8_lossy(&out.stderr)
             );
         };
-        let (stdout, stderr) = run.streams();
         assert!(
             code != 127,
             "the oracle tool `{}` is not installed in the harness VM. \
              It is provisioned by scripts/vm-setup.sh; `chore vm:provision` \
              applies that script again. Tests never skip on a missing tool.\n{}",
             self.tool,
-            String::from_utf8_lossy(&stderr)
+            String::from_utf8_lossy(&read_excerpt(&run.stderr).unwrap_or_default())
         );
 
         // The evidence a green run carries: every tool call and its
@@ -359,11 +386,7 @@ impl Oracle {
                 .collect::<Vec<_>>()
                 .join(" ")
         );
-        Output {
-            status: ExitStatusExt::from_raw(code << 8),
-            stdout,
-            stderr,
-        }
+        (run, ExitStatusExt::from_raw(code << 8))
     }
 
     /// The shell the guest runs: the tool, its arguments unchanged, with
@@ -439,6 +462,37 @@ impl Oracle {
             repo.display()
         );
     }
+}
+
+fn count_listing(path: &Path) -> std::io::Result<usize> {
+    use std::io::{BufRead, BufReader};
+
+    let mut reader = BufReader::new(std::fs::File::open(path)?);
+    let mut line = Vec::new();
+    let mut entries = 0;
+    while reader.read_until(b'\n', &mut line)? != 0 {
+        entries += crate::unsquashfs_listing_entries(&String::from_utf8_lossy(&line));
+        line.clear();
+    }
+    Ok(entries)
+}
+
+fn read_excerpt(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    const EDGE: u64 = 32 * 1024;
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut bytes = Vec::new();
+    if len <= 2 * EDGE {
+        file.take(2 * EDGE).read_to_end(&mut bytes)?;
+    } else {
+        (&mut file).take(EDGE).read_to_end(&mut bytes)?;
+        bytes.extend_from_slice(b"\n[oracle output truncated]\n");
+        file.seek(SeekFrom::Start(len - EDGE))?;
+        file.take(EDGE).read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
 }
 
 /// The three files one call leaves behind, named so that two calls —
@@ -627,5 +681,34 @@ printf %s "$status" > {status}"#,
         status: ExitStatusExt::from_raw(code << 8),
         stdout,
         stderr,
+    }
+}
+
+#[cfg(test)]
+mod listing_tests {
+    use super::{count_listing, read_excerpt, Run};
+    use std::io::Write;
+
+    #[test]
+    fn counts_entries_omitted_from_the_excerpt() {
+        let run = Run::new();
+        std::fs::create_dir_all(&run.dir).unwrap();
+        let mut listing = std::fs::File::create(&run.stdout).unwrap();
+        let banner = b"Parallel unsquashfs: fixture banner\n";
+        for _ in 0..2048 {
+            listing.write_all(banner).unwrap();
+        }
+        listing.write_all(b"-rw-r--r-- one-entry\n").unwrap();
+        for _ in 0..2048 {
+            listing.write_all(banner).unwrap();
+        }
+        drop(listing);
+        let entries = count_listing(&run.stdout).unwrap();
+        let excerpt = read_excerpt(&run.stdout).unwrap();
+        std::fs::remove_file(&run.stdout).unwrap();
+        assert_eq!(entries, 1);
+        assert!(excerpt.len() < 65_600);
+        assert!(String::from_utf8_lossy(&excerpt).contains("oracle output truncated"));
+        assert!(!String::from_utf8_lossy(&excerpt).contains("one-entry"));
     }
 }

@@ -239,7 +239,7 @@ pub fn fixture(manifest_dir: &str, name: &str) -> String {
 /// It runs in the harness VM, like every oracle tool (see [`oracle`]).
 #[track_caller]
 pub fn assert_unsquashfs_walks(image: &str, tag: &str) {
-    let out = oracle("unsquashfs").args(["-lls", image]).output();
+    let (out, entries) = oracle("unsquashfs").args(["-lls", image]).listing();
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(
@@ -258,7 +258,6 @@ pub fn assert_unsquashfs_walks(image: &str, tag: &str) {
     // decompressor this image needs, a future `unsquashfs` that ignores
     // the option, and an image the tool decides is empty. All three exit
     // zero today.
-    let entries = unsquashfs_listing_entries(&stdout);
     assert!(
         entries > 0,
         "[{tag}] unsquashfs -lls {image} exited 0 and listed no inode at all, so \
