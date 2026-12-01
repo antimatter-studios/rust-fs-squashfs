@@ -24,8 +24,10 @@
 //!   * xz blocks are full `.xz` container streams. `mksquashfs -Xbcj <arch>`
 //!     puts a branch converter in front of LZMA2 in a data block's filter
 //!     chain whenever that makes the block smaller (metadata blocks are
-//!     never filtered). `lzma_rs::xz_decompress` reads a plain chain; a
-//!     filtered one goes through this crate's own xz module (#52).
+//!     never filtered). Every stream goes through this crate's own xz
+//!     module (#52), which parses the container with checked arithmetic;
+//!     `lzma_rs::xz_decompress` is not used, because its footer read
+//!     overflows on a hostile backward size (#262).
 //!   * lz4 blocks are the raw LZ4 *block* format (the in-frame payload),
 //!     not the LZ4 *frame* format, and the decompressed length is known
 //!     from the SquashFS block geometry rather than a frame header.
@@ -185,18 +187,14 @@ impl std::io::Write for Capped {
 }
 
 fn decompress_xz(input: &[u8], max_out: usize) -> Result<Vec<u8>> {
-    if crate::xz::has_filters(input) {
-        return crate::xz::decompress(input, max_out);
-    }
-    let mut out = Capped::holding(max_out);
-    let mut reader = BufReader::new(input);
-    lzma_rs::xz_decompress(&mut reader, &mut out)
-        .map_err(|_| Error::BadMetadata("xz decompression failed"))?;
-    let out = out.buf;
-    if out.len() > max_out {
-        return Err(Error::BadMetadata("decompressed block exceeds max size"));
-    }
-    Ok(out)
+    // Every stream, filtered or not, goes through this crate's own container
+    // parser. `lzma_rs::xz_decompress` reads the stream footer with
+    // unchecked arithmetic (`(backward_size + 1) << 2` on a u32), so a
+    // hostile footer panics it where overflow checks are on and wraps where
+    // they are off (#262). A panic cannot be caught usefully either: a
+    // fuzz build aborts in its panic hook. The raw LZMA2 payload still
+    // goes to `lzma_rs::lzma2_decompress`, which reads no footer.
+    crate::xz::decompress(input, max_out)
 }
 
 /// Legacy `lzma` (id 2): the old `.lzma` "alone" stream format (5-byte
