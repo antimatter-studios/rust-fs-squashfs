@@ -7,7 +7,7 @@
 //! for its destination (refused before the attribute is looked up), not its staging.
 
 use crate::cli_support::*;
-use crate::common::basic_fixture_path;
+use crate::common::{assert_images_equal, basic_fixture_path, snapshot_image};
 use std::fs;
 use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -67,7 +67,7 @@ fn a_destination_that_is_the_image_is_refused() {
             .join(".")
             .join("v.sqfs");
         let ino = fs::metadata(&s.image).unwrap().ino();
-        let before = fs::read(&s.image).unwrap();
+        let before = snapshot_image(&s.image);
         for dest in [&s.image, &sym, &hard, &respelled] {
             for replace in [false, true] {
                 let what = format!("{verb} (replace {replace}) to {}", dest.display());
@@ -79,7 +79,7 @@ fn a_destination_that_is_the_image_is_refused() {
                     stderr(&out)
                 );
                 assert_eq!(fs::metadata(&s.image).unwrap().ino(), ino, "{what}");
-                assert_eq!(fs::read(&s.image).unwrap(), before, "{what}: image changed");
+                assert_images_equal(&s.image, &before);
             }
         }
         assert!(fs::symlink_metadata(&sym).unwrap().is_symlink(), "{verb}");
@@ -102,7 +102,7 @@ fn a_staging_name_that_is_taken_is_left_alone() {
                 "dangling symlink" => symlink(&gone, &partial).unwrap(),
                 _ => fs::write(&partial, b"another command's").unwrap(),
             }
-            let before = fs::read(&s.image).unwrap();
+            let before = snapshot_image(&s.image);
             let out = s.run(verb, &s.dir.join("out"), false);
             let what = format!("{verb} with a {kind} in the way");
             assert_eq!(out.status.code(), Some(1), "{what}: {}", stderr(&out));
@@ -117,7 +117,7 @@ fn a_staging_name_that_is_taken_is_left_alone() {
             if kind == "other file" {
                 assert_eq!(fs::read(&partial).unwrap(), b"another command's", "{what}");
             }
-            assert_eq!(fs::read(&s.image).unwrap(), before, "{what}: image changed");
+            assert_images_equal(&s.image, &before);
         }
     }
 }
@@ -135,12 +135,12 @@ fn export_does_not_stage_through_a_dot_partial_beside_the_destination() {
             "hard link" => fs::hard_link(&s.image, &partial).unwrap(),
             _ => symlink(&gone, &partial).unwrap(),
         }
-        let before = fs::read(&s.image).unwrap();
+        let before = snapshot_image(&s.image);
         let out = s.run("export", &s.dir.join("out"), false);
         assert!(out.status.success(), "{kind}: {}", stderr(&out));
         assert_eq!(fs::read(s.dir.join("out")).unwrap(), s.content(), "{kind}");
         assert!(!gone.exists(), "{kind}: written through the link");
-        assert_eq!(fs::read(&s.image).unwrap(), before, "{kind}: image changed");
+        assert_images_equal(&s.image, &before);
         assert!(fs::symlink_metadata(&partial).is_ok(), "{kind}: removed");
     }
 }
