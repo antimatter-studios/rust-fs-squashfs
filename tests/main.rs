@@ -18,6 +18,7 @@ mod cli_import;
 mod cli_listing;
 mod cli_listing_images;
 mod cli_ls_recursive_kernel;
+mod cli_output_hard_link;
 mod cli_output_source;
 mod cli_stat_kernel;
 mod cli_xattr_kernel;
