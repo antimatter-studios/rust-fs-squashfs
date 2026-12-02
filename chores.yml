@@ -525,7 +525,7 @@ tasks:
           guest_args="$guest_args $arg"
         done
         # shellcheck disable=SC2086  # the words are the point
-        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:vm vm 1100 56000 -- \
+        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:vm vm 1100 60000 -- \
           ../fs-linux-test-harness/scripts/vm.sh guest-test $guest_args
         # Xattr inspection adds one kernel case to the previous floor.
         # Bounded export adds two kernel cases; execution remains CI-only.
