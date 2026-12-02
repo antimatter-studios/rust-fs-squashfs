@@ -72,6 +72,7 @@ impl Bcj {
 /// Whether `stream`'s first block names a filter chain other than plain
 /// LZMA2, which `lzma_rs::xz_decompress` cannot decode. `false` for
 /// anything that does not parse, so the caller's existing path reports it.
+#[cfg(test)]
 pub(crate) fn has_filters(stream: &[u8]) -> bool {
     let Some(header) = stream.get(12..) else {
         return false;

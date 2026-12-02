@@ -287,7 +287,13 @@ fn every_target_has_a_corpus() {
 /// unreadable image is also unreadable.
 #[test]
 fn every_committed_image_opens_and_lists_its_root() {
-    let images = seeds("image");
+    // A `crash-*` file is an input the explorer found, damaged on purpose by
+    // the mutation that found it. It is replayed by the mutation test and
+    // must be survived there; it need not list a root.
+    let images: Vec<_> = seeds("image")
+        .into_iter()
+        .filter(|(name, _)| !name.starts_with("crash-"))
+        .collect();
     assert!(
         images.len() >= 6,
         "only {} images; the corpus has shrunk",
