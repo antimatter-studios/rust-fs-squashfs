@@ -188,6 +188,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.95.0
           components: rustfmt, clippy
       - name: Cache cargo
         uses: actions/cache@v4
@@ -263,6 +264,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.95.0
           components: rustfmt, clippy
       - name: Cache cargo
         uses: actions/cache@v4
@@ -348,6 +350,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.95.0
           components: rustfmt, clippy
       - name: Cache cargo
         uses: actions/cache@v4
@@ -463,6 +466,8 @@ jobs:
         run: chore siblings
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
       - name: Cache cargo
         uses: actions/cache@v4
         with:
