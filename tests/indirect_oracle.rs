@@ -35,9 +35,9 @@ fn one_fragment_per_file() -> Node {
 
 #[test]
 fn a_damaged_fragment_block_loses_only_its_own_entries() {
-    let tree = one_fragment_per_file();
+    let source = common::MksquashfsSource::new(&one_fragment_per_file());
     for comp in ["gzip", "xz", "zstd"] {
-        let art = common::build_with_mksquashfs_args(comp, &tree, &["-no-xattrs", "-b", "4096"]);
+        let art = source.build_with_mksquashfs(comp, &["-no-xattrs", "-b", "4096"]);
         let volume = Volume::open(common::MemDev::arc(art.bytes.clone())).unwrap();
         let frags = volume.fragment_table();
         assert!(frags.is_clean(), "[{comp}] {:?}", frags.damage);
