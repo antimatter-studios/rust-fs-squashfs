@@ -71,9 +71,9 @@ fn assert_frames(walk: &TableWalk, referenced: &BTreeSet<u64>, what: &str) {
 
 #[test]
 fn every_reference_mksquashfs_wrote_names_a_block_the_walk_found() {
-    let tree = many_files();
+    let source = common::MksquashfsSource::new(&many_files());
     for comp in ["gzip", "xz", "lz4", "zstd", "lzo", "lzma"] {
-        let art = common::build_with_mksquashfs(comp, &tree);
+        let art = source.build_with_mksquashfs(comp, &["-no-xattrs"]);
         let fs = common::open_image(art.bytes.clone());
         let (inodes, dirs) = referenced_blocks(&fs);
         let volume = Volume::open(common::MemDev::arc(art.bytes.clone())).expect("open");

@@ -12,7 +12,7 @@ use fs_squashfs::Filesystem;
 // The ONLY way to a squashfs-tools oracle or to the kernel: both live in
 // the fs-linux-test-harness guest, and this crate fails rather than skips
 // when they cannot be reached.
-use fs_squashfs_test_support::{guest_quote, oracle, ScratchDir};
+use fs_squashfs_test_support::{oracle, ScratchDir};
 
 const IMAGE_COMPARE_CHUNK: usize = 1024 * 1024;
 static SNAPSHOT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -251,8 +251,7 @@ fn materialize(path: &Path, node: &Node) {
 
 /// Build a SquashFS image with `mksquashfs -comp <comp>` from a `Node`
 /// tree. Returns the rendered image bytes alongside the tempdir keeping
-/// the source + image alive (for tools, e.g. `unsquashfs`, that want a
-/// path). Panics if `mksquashfs` fails.
+/// the image alive for tools that want a path. Panics if `mksquashfs` fails.
 pub fn build_with_mksquashfs(comp: &str, tree: &Node) -> ImageArtifact {
     build_with_mksquashfs_args(comp, tree, &["-no-xattrs"])
 }
@@ -264,20 +263,37 @@ pub fn build_with_mksquashfs(comp: &str, tree: &Node) -> ImageArtifact {
 /// make. A test about a feature that is switched on or off at build time
 /// needs to say so itself, and `extra` is where.
 pub fn build_with_mksquashfs_args(comp: &str, tree: &Node, extra: &[&str]) -> ImageArtifact {
-    // ScratchDir, NOT tempfile::tempdir(). The tool runs in the harness
-    // guest, which sees this repository at the path the host knows it by
-    // and nothing else of the host — so a source tree under the system
-    // temporary directory is a path mksquashfs cannot open.
+    MksquashfsSource::new(tree).build_with_mksquashfs(comp, extra)
+}
+
+/// An immutable source tree that can be used by several formatter runs.
+pub struct MksquashfsSource {
+    dir: ScratchDir,
+}
+
+impl MksquashfsSource {
+    pub fn new(tree: &Node) -> Self {
+        // ScratchDir keeps the tree visible from the guest even when the
+        // suite is driven from the host.
+        let dir = ScratchDir::new("mksquashfs-source");
+        materialize(&dir.join("src"), tree);
+        Self { dir }
+    }
+
+    pub fn build_with_mksquashfs(&self, comp: &str, extra: &[&str]) -> ImageArtifact {
+        build_from_mksquashfs_source(comp, &self.dir.join("src"), extra)
+    }
+}
+
+fn build_from_mksquashfs_source(comp: &str, src: &Path, extra: &[&str]) -> ImageArtifact {
     let dir = ScratchDir::new("mksquashfs");
-    let src = dir.join("src");
     let img = dir.join("out.sqfs");
-    materialize(&src, tree);
 
     // ARGUMENT ORDER: mksquashfs takes SOURCE then DEST, the reverse of the
     // sibling drivers' formatters. The wrong way round is not an error —
     // it would treat the image path as another source.
     let out = oracle("mksquashfs")
-        .arg(&src)
+        .arg(src)
         .arg(&img)
         .args(["-comp", comp, "-noappend", "-no-progress"])
         .args(extra)
@@ -301,47 +317,21 @@ pub fn build_with_mksquashfs_args(comp: &str, tree: &Node, extra: &[&str]) -> Im
 /// Extract a single file from a SquashFS image via `unsquashfs` and return
 /// its bytes -- a cross-check oracle independent of the Rust driver.
 pub fn unsquashfs_extract_file(image: &Path, inner_path: &str) -> Vec<u8> {
-    // EXTRACT ON THE GUEST'S OWN DISK; ONLY THE FILE CROSSES BACK.
-    //
-    // `unsquashfs` runs as root in the guest and restores the ownership
-    // recorded in the image, and the repository reaches the guest as a 9p
-    // share with `security_model=none` — where it cannot. Extracting
-    // straight into the repository therefore failed, with exit 2 and four
-    // copies of:
-    //
-    //   set_attributes: failed to change uid and gids on <path>,
-    //   because Operation not permitted
-    //
-    // That is a property of the transport, not of SquashFS, and this
-    // function's subject is the bytes. So the extraction happens on
-    // /var/tmp, where ownership means what it says, and a plain `cp` brings
-    // back the one file being compared — copying contents needs no
-    // privilege at all.
-    let dest = ScratchDir::new("unsquashfs");
+    // Read the file through the independent tool without restoring a tree
+    // or its ownership. The oracle captures the byte stream once.
     let inner = inner_path.trim_start_matches('/');
-    let out_path = dest.join("extracted.bin");
-    let script = format!(
-        r#"set -euo pipefail
-work="$(mktemp -d /var/tmp/fs-squashfs-unsq.XXXXXX)"
-status=0
-unsquashfs -f -no-xattrs -d "$work" {image} {inner} >/dev/null 2>&1 || status=$?
-if [ "$status" -eq 0 ]; then
-    cp "$work/{inner}" {out}
-fi
-rm -rf "$work"
-exit "$status""#,
-        image = guest_quote(&image.to_string_lossy()),
-        inner = inner,
-        out = guest_quote(&out_path.to_string_lossy()),
-    );
-    let out = oracle("bash").args(["-c", &script]).output();
+    let out = oracle("unsquashfs")
+        .arg("-cat")
+        .arg(image)
+        .arg(inner)
+        .output();
     assert!(
         out.status.success(),
-        "unsquashfs -d <guest disk> {} {inner} failed: {}",
+        "unsquashfs -cat {} {inner} failed: {}",
         image.display(),
         String::from_utf8_lossy(&out.stderr)
     );
-    std::fs::read(&out_path).expect("read the file unsquashfs extracted")
+    out.stdout
 }
 
 /// Wraps the bytes of a built image alongside the tempdir keeping its
