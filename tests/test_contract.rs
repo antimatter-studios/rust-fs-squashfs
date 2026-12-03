@@ -509,6 +509,193 @@ fn package_name(manifest: &str) -> Option<String> {
     None
 }
 
+// ---- disk images live on disk -------------------------------------------
+//
+// A test opens an image as a `FileDevice` and reads it a structure at a
+// time; a damaged variant is a `FileVolume` copy on disk, or an `Overlay`
+// holding only the bytes it changes. libtest runs many tests at once, and
+// an image held in memory is held once per test for as long as each runs.
+// Every integration test used to read the committed fixture or its
+// mksquashfs image whole into a `Vec` and serve it through a `MemDev`; this
+// keeps that shape from creeping back. The crate's own unit tests in src/
+// keep a small device over synthetic structures of at most 64 KiB, each
+// commented as such, so the rule is scoped to tests/.
+
+/// What an in-memory device keeps its bytes in: a type in a test file that
+/// implements a block-device trait over one of these holds an image in
+/// memory.
+const IN_MEMORY_STATE: [&str; 4] = ["Vec<u8>", "[u8]", "BTreeMap<", "HashMap<"];
+
+/// The calls that read a whole file into memory.
+const WHOLE_READS: [&str; 2] = ["fs::read(", "read_to_end("];
+
+/// Words that say the file being read is a disk image.
+const IMAGE_WORDS: [&str; 4] = ["image", "img", "fixture", "sqfs"];
+
+/// The conformance kit's in-memory driver, whose images are `Vec<u8>`;
+/// `SourceDriver` takes them as sources.
+const IN_MEMORY_KIT: [&str; 2] = ["impl Driver for", "Damaged::new("];
+
+/// The definition of `struct name` in `text`, up to the end of its fields.
+fn struct_body<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    for marker in [
+        format!("struct {name}("),
+        format!("struct {name} {{"),
+        format!("struct {name}{{"),
+    ] {
+        if let Some(start) = text.find(&marker) {
+            let rest = &text[start..];
+            let end = rest.find(['}', ';']).map_or(rest.len(), |e| e + 1);
+            return Some(&rest[..end]);
+        }
+    }
+    None
+}
+
+/// Every type in `text` that implements `BlockRead` or `BlockDevice` and
+/// whose definition, in the same text, keeps bytes or a map.
+fn in_memory_devices(text: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("impl ") else {
+            continue;
+        };
+        let Some((trait_name, ty)) = rest.split_once(" for ") else {
+            continue;
+        };
+        let trait_name = trait_name.rsplit("::").next().unwrap_or(trait_name);
+        if trait_name != "BlockRead" && trait_name != "BlockDevice" {
+            continue;
+        }
+        let ty = ty
+            .split(|c: char| c.is_whitespace() || c == '{')
+            .next()
+            .unwrap_or(ty);
+        if struct_body(text, ty)
+            .is_some_and(|body| IN_MEMORY_STATE.iter().any(|s| body.contains(s)))
+        {
+            hits.push(ty.to_string());
+        }
+    }
+    hits.sort();
+    hits.dedup();
+    hits
+}
+
+/// Every line of code in `text` that reads a disk image whole.
+fn whole_image_reads(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//"))
+        .filter(|line| WHOLE_READS.iter().any(|call| line.contains(call)))
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            IMAGE_WORDS.iter().any(|word| lower.contains(word))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Every line of code in `text` that hands the conformance kit an image in
+/// memory.
+fn in_memory_conformance(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//"))
+        .filter(|line| IN_MEMORY_KIT.iter().any(|shape| line.contains(shape)))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn no_test_holds_a_disk_image_in_memory() {
+    let tests = manifest_dir().join("tests");
+    let mut offenders = Vec::new();
+    for (path, text) in all_test_sources() {
+        if !path.starts_with(&tests) {
+            continue;
+        }
+        for ty in in_memory_devices(&text) {
+            offenders.push(format!(
+                "{}: `{ty}` is a block device over memory",
+                path.display()
+            ));
+        }
+        for line in whole_image_reads(&text) {
+            offenders.push(format!("{}: reads an image whole: {line}", path.display()));
+        }
+        for line in in_memory_conformance(&text) {
+            offenders.push(format!(
+                "{}: gives the conformance kit an image in memory: {line}",
+                path.display()
+            ));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "DISK IMAGES LIVE ON DISK. Open an image as a FileDevice (common::image_device, \
+         ImageArtifact::device), damage a copy on disk (common::image_volume, \
+         ImageArtifact::copy), compare a chunk at a time (common::assert_images_equal), \
+         and give the salvage conformance kit sources (SourceDriver, Overlay):\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// The image scans find what they are for, so the test above cannot pass
+/// by looking at nothing.
+#[test]
+fn the_image_scans_recognise_the_shapes_they_refuse() {
+    let devices = [
+        "pub struct MemDev(Mutex<Vec",
+        "<u8>>);\n",
+        "impl Block",
+        "Read for MemDev {}\n",
+        "struct Sectors { map: BTreeMap",
+        "<u64, [u8; 512]> }\n",
+        "impl fs_core::Block",
+        "Device for Sectors {}\n",
+        "struct Failing { source: Arc<dyn BlockRead>, bad: Extent }\n",
+        "impl Block",
+        "Read for Failing {}\n",
+    ]
+    .concat();
+    assert_eq!(
+        in_memory_devices(&devices),
+        ["MemDev".to_string(), "Sectors".to_string()],
+        "two devices over memory, and not the one over another source"
+    );
+
+    let reads = [
+        "let bytes = std::fs::",
+        "read(basic_fixture_path()).unwrap();\n",
+        "let img = std::fs::",
+        "read(&art.path).unwrap();\n",
+        "file.read_to",
+        "_end(&mut image)?;\n",
+        "// std::fs::",
+        "read(image) is how this used to be done\n",
+        "assert_eq!(std::fs::",
+        "read(&dest).unwrap(), b\"keep me\");\n",
+    ]
+    .concat();
+    assert_eq!(
+        whole_image_reads(&reads).len(),
+        3,
+        "three image reads, and neither the comment nor an exported file"
+    );
+
+    let kit = [
+        "impl Dri",
+        "ver for Squashfs {\n",
+        "Damaged",
+        "::new(\"case\", bytes, evidence),\n",
+        "impl SourceDriver for Squashfs {\n",
+        "DamagedSource::new(\"case\", source, evidence),\n",
+    ]
+    .concat();
+    assert_eq!(in_memory_conformance(&kit).len(), 2);
+}
+
 /// The scans find what they are for, so the two tests above cannot pass
 /// by looking at nothing.
 #[test]

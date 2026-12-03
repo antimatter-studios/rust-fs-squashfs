@@ -15,7 +15,7 @@ use fs_squashfs::layers::SquashfsVolume;
 use fs_squashfs::salvage::Salvage;
 use fs_squashfs::salvage_read::{MissingPolicy, RangeSource};
 use fs_squashfs::Volume;
-use fs_squashfs_test_support::{guest_kernel_read, sha256_hex, ScratchDir};
+use fs_squashfs_test_support::{guest_kernel_read, sha256_hex};
 use std::collections::BTreeMap;
 
 const BS: usize = 4096;
@@ -48,8 +48,8 @@ fn a_materialized_file_holds_exactly_the_bytes_the_kernel_reads() {
         &tree,
         &["-no-xattrs", "-b", "4096", "-always-use-fragments"],
     );
-    let fs = common::open_image(art.bytes.clone());
-    let volume = Volume::open(common::MemDev::arc(art.bytes.clone())).unwrap();
+    let fs = art.open();
+    let volume = Volume::open(art.device()).unwrap();
     let big = fs.lookup_path("/big.bin").unwrap();
     let blocks = volume.file_blocks(&big);
     let (data_at, data_len) = blocks[5].source.extent().unwrap();
@@ -65,7 +65,9 @@ fn a_materialized_file_holds_exactly_the_bytes_the_kernel_reads() {
         "the fragment block must be compressed"
     );
 
-    let mut bytes = art.bytes.clone();
+    // The damaged copy sits beside the image, where the kernel in the
+    // guest can mount it.
+    let image = art.copy();
     // Inside each stored stream, past the zlib header and short of its
     // checksum: a small fragment block is only a few dozen bytes.
     let frag_len = u64::from(frag.size & 0x00FF_FFFF);
@@ -74,11 +76,13 @@ fn a_materialized_file_holds_exactly_the_bytes_the_kernel_reads() {
             len >= 12,
             "a {len}-byte stream is too small to corrupt inside"
         );
-        for b in &mut bytes[(at + 2) as usize..(at + len - 4) as usize] {
+        let mut stream = image.read(at + 2, (len - 6) as usize);
+        for b in &mut stream {
             *b ^= 0x66;
         }
+        image.write(at + 2, &stream);
     }
-    let damaged = Volume::open(common::MemDev::arc(bytes.clone())).unwrap();
+    let damaged = Volume::open(image.read_only()).unwrap();
     let salvage = Salvage::new(&damaged);
     let scan = salvage.find_candidates();
 
@@ -91,7 +95,7 @@ fn a_materialized_file_holds_exactly_the_bytes_the_kernel_reads() {
         );
     }
 
-    let source = common::MemDev::arc(bytes.clone());
+    let source: std::sync::Arc<dyn fs_core::BlockRead> = image.read_only();
     let shared = SquashfsVolume::open_for_salvage(source.clone()).unwrap();
     let adapter = shared.adapter().unwrap();
     let mut candidates = Vec::new();
@@ -165,9 +169,6 @@ fn a_materialized_file_holds_exactly_the_bytes_the_kernel_reads() {
     }
     assert!(ours.values().filter(|v| *v == "missing").count() >= 2);
 
-    let scratch = ScratchDir::new("salvage-read-kernel");
-    let image = scratch.join("damaged.sqfs");
-    std::fs::write(&image, &bytes).unwrap();
     let mut script = String::from("cd \"$MNT\"\n");
     for key in ours.keys() {
         let (name, index) = key.split_once(' ').unwrap();
@@ -180,7 +181,7 @@ fn a_materialized_file_holds_exactly_the_bytes_the_kernel_reads() {
             "echo \"prefix {name} $(head -c {len} {name} | sha256sum | cut -d' ' -f1)\"\n"
         ));
     }
-    let out = guest_kernel_read(image.to_str().unwrap(), &script);
+    let out = guest_kernel_read(image.path().to_str().unwrap(), &script);
     assert!(
         out.status.success(),
         "{}",

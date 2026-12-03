@@ -2,19 +2,13 @@
 //! entries agree with the strict readers on an intact image, and a damaged
 //! table loses only its own entries while the strict open refuses it.
 
-use crate::common::{fixture_bytes, MemDev};
+use crate::common::{fixture_device, fixture_volume};
 use fs_squashfs::indirect::{export_entry, fragment_entry, id_entry};
 use fs_squashfs::{table, DamageKind, Filesystem, Volume};
 
-fn put(bytes: &mut [u8], at: u64, value: &[u8]) {
-    let at = at as usize;
-    bytes[at..at + value.len()].copy_from_slice(value);
-}
-
 #[test]
 fn on_an_intact_image_every_entry_agrees_with_the_strict_readers() {
-    let bytes = fixture_bytes();
-    let dev = MemDev::arc(bytes.clone());
+    let dev = fixture_device();
     let volume = Volume::open(dev.clone()).unwrap();
     let sb = volume.superblock().clone();
 
@@ -53,15 +47,15 @@ fn on_an_intact_image_every_entry_agrees_with_the_strict_readers() {
 
 #[test]
 fn a_broken_fragment_block_loses_its_entries_and_nothing_else() {
-    let mut bytes = fixture_bytes();
-    let volume = Volume::open(MemDev::arc(bytes.clone())).unwrap();
+    let volume = Volume::open(fixture_device()).unwrap();
     let intact = volume.fragment_table();
     let block = intact.blocks[0].block.as_ref().unwrap().offset;
     // The fixture's fragment table is a few entries, which mksquashfs
     // stores uncompressed, so there is no stream to break: the header is.
-    put(&mut bytes, block, &0u16.to_le_bytes());
+    let damaged = fixture_volume();
+    damaged.write(block, &0u16.to_le_bytes());
 
-    let volume = Volume::open(MemDev::arc(bytes.clone())).unwrap();
+    let volume = Volume::open(damaged.read_only()).unwrap();
     let frags = volume.fragment_table();
     assert_eq!(frags.damage.len(), 1, "{:?}", frags.damage);
     assert_eq!(frags.damage[0].offset, block);
@@ -69,18 +63,18 @@ fn a_broken_fragment_block_loses_its_entries_and_nothing_else() {
     assert!(volume.id_table().is_clean(), "the id table is untouched");
     assert!(volume.export_table().unwrap().is_clean());
     assert!(
-        Filesystem::open(MemDev::arc(bytes)).is_err(),
+        Filesystem::open(damaged.read_only()).is_err(),
         "the strict open refuses it"
     );
 }
 
 #[test]
 fn an_index_pointer_outside_the_image_is_malformed_and_reads_nothing() {
-    let mut bytes = fixture_bytes();
-    let volume = Volume::open(MemDev::arc(bytes.clone())).unwrap();
+    let volume = Volume::open(fixture_device()).unwrap();
     let index = volume.superblock().fragment_table_start;
-    put(&mut bytes, index, &0x10u64.to_le_bytes());
-    let frags = Volume::open(MemDev::arc(bytes)).unwrap().fragment_table();
+    let damaged = fixture_volume();
+    damaged.write(index, &0x10u64.to_le_bytes());
+    let frags = Volume::open(damaged.read_only()).unwrap().fragment_table();
     assert_eq!(frags.damage.len(), 1);
     assert_eq!(frags.damage[0].kind, DamageKind::Malformed);
     assert_eq!((frags.damage[0].offset, frags.damage[0].length), (index, 8));
@@ -89,9 +83,9 @@ fn an_index_pointer_outside_the_image_is_malformed_and_reads_nothing() {
 
 #[test]
 fn a_count_the_index_has_no_room_for_is_reported_and_bounded() {
-    let mut bytes = fixture_bytes();
-    put(&mut bytes, 0x10, &u32::MAX.to_le_bytes()); // fragment_entry_count
-    let frags = Volume::open(MemDev::arc(bytes)).unwrap().fragment_table();
+    let damaged = fixture_volume();
+    damaged.write(0x10, &u32::MAX.to_le_bytes()); // fragment_entry_count
+    let frags = Volume::open(damaged.read_only()).unwrap().fragment_table();
     assert_eq!(frags.damage[0].kind, DamageKind::Mismatch);
     assert!(
         frags.damage[0].detail.contains("room"),

@@ -13,8 +13,9 @@
 use crate::common::{self, dir, file, Node};
 use fs_squashfs::metatable::{MetablockState, TableWalk};
 use fs_squashfs::{Filesystem, Volume};
-use fs_squashfs_test_support::{oracle, ScratchDir};
+use fs_squashfs_test_support::oracle;
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// Enough files that both metadata tables span several 8 KiB blocks.
 fn many_files() -> Node {
@@ -74,9 +75,9 @@ fn every_reference_mksquashfs_wrote_names_a_block_the_walk_found() {
     let tree = many_files();
     for comp in ["gzip", "xz", "lz4", "zstd", "lzo", "lzma"] {
         let art = common::build_with_mksquashfs(comp, &tree);
-        let fs = common::open_image(art.bytes.clone());
+        let fs = art.open();
         let (inodes, dirs) = referenced_blocks(&fs);
-        let volume = Volume::open(common::MemDev::arc(art.bytes.clone())).expect("open");
+        let volume = Volume::open(art.device()).expect("open");
         assert_frames(
             &volume.inode_table(),
             &inodes,
@@ -90,11 +91,10 @@ fn every_reference_mksquashfs_wrote_names_a_block_the_walk_found() {
     }
 }
 
-/// `unsquashfs -lls` on `bytes`: whether it succeeded, and what it said.
-fn unsquashfs_lists(bytes: &[u8], scratch: &ScratchDir, name: &str) -> (bool, String) {
-    let path = scratch.join(name);
-    std::fs::write(&path, bytes).expect("write image");
-    let out = oracle("unsquashfs").arg("-lls").arg(&path).output();
+/// `unsquashfs -lls` on the image at `path`: whether it succeeded, and
+/// what it said.
+fn unsquashfs_lists(path: &Path) -> (bool, String) {
+    let out = oracle("unsquashfs").arg("-lls").arg(path).output();
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -104,24 +104,27 @@ fn unsquashfs_lists(bytes: &[u8], scratch: &ScratchDir, name: &str) -> (bool, St
 #[test]
 fn a_corrupted_block_is_the_one_the_walk_reports_and_unsquashfs_refuses_the_image() {
     let art = common::build_with_mksquashfs("gzip", &many_files());
-    let scratch = ScratchDir::new("metatable-oracle");
-    let (ok, said) = unsquashfs_lists(&art.bytes, &scratch, "intact.sqfs");
+    let (ok, said) = unsquashfs_lists(&art.path);
     assert!(ok, "unsquashfs refused the intact image: {said}");
 
     for table in ["inode table", "directory table"] {
-        let intact = Volume::open(common::MemDev::arc(art.bytes.clone())).expect("open");
+        let intact = Volume::open(art.device()).expect("open");
         let walk = match table {
             "inode table" => intact.inode_table(),
             _ => intact.directory_table(),
         };
         let target = &walk.blocks[1];
-        let payload = target.offset as usize + 2;
-        let mut bytes = art.bytes.clone();
-        for b in &mut bytes[payload + 8..payload + 24] {
+        let payload = target.offset + 2;
+        // The damaged copy sits beside the image, where unsquashfs in the
+        // guest can open it.
+        let image = art.copy();
+        let mut stored = image.read(payload + 8, 16);
+        for b in &mut stored {
             *b ^= 0xA5;
         }
+        image.write(payload + 8, &stored);
 
-        let damaged = Volume::open(common::MemDev::arc(bytes.clone())).expect("open");
+        let damaged = Volume::open(image.read_only()).expect("open");
         let walk2 = match table {
             "inode table" => damaged.inode_table(),
             _ => damaged.directory_table(),
@@ -144,7 +147,7 @@ fn a_corrupted_block_is_the_one_the_walk_reports_and_unsquashfs_refuses_the_imag
             (target.offset, table)
         );
 
-        let (ok, said) = unsquashfs_lists(&bytes, &scratch, "damaged.sqfs");
+        let (ok, said) = unsquashfs_lists(image.path());
         assert!(
             !ok,
             "[{table}] unsquashfs listed an image whose block at {} the walk reports damaged",

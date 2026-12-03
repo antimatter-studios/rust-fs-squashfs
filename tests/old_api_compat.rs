@@ -1,13 +1,13 @@
 #![allow(deprecated)]
 
-use crate::common::{fixture_bytes, MemDev};
+use crate::common::fixture_device;
 use fs_squashfs::salvage::Salvage;
 use fs_squashfs::salvage_read::MissingPolicy;
 use fs_squashfs::{Filesystem, Volume};
 
 #[test]
 fn old_layer_apis_still_compile_and_work() {
-    let source = MemDev::arc(fixture_bytes());
+    let source = fixture_device();
     let fs = Filesystem::open(source.clone()).unwrap();
     let root = fs.root_inode().unwrap();
     assert!(!fs.read_dir(&root).unwrap().is_empty());

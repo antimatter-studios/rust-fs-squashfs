@@ -16,7 +16,7 @@ env:
   # Pinned tag of the sibling rust-fs-core checkout, which supplies the
   # shared scripts. It names the same release as the exact rust-fs-core
   # version in Cargo.toml; tests/ci_profile.rs fails if not.
-  FS_CORE_REF: v0.5.1
+  FS_CORE_REF: b81193d2ea2691f18f01ddec697466332493d03f
 
 jobs:
   test-gate:
@@ -140,9 +140,9 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@eb057d1ba40ddfd78007660ea58ecd24181627bd # v0.5.1
+    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@b81193d2ea2691f18f01ddec697466332493d03f # TEMPORARY core #548
     with:
-      core-ref: v0.5.1
+      core-ref: b81193d2ea2691f18f01ddec697466332493d03f
       toolchain: 1.95.0
 
   publish-gate:
@@ -177,7 +177,7 @@ jobs:
 
       - name: clone rust-fs-core sibling
         shell: bash
-        run: git clone --depth 1 --branch "$FS_CORE_REF" https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core
+        run: git init ../rust-fs-core && git -C ../rust-fs-core fetch https://github.com/antimatter-studios/rust-fs-core.git "$FS_CORE_REF" && git -C ../rust-fs-core checkout FETCH_HEAD
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:

@@ -2,7 +2,7 @@
 //! fixture: on an intact image every record agrees with the strict reader,
 //! and a directory inode's parent is the directory that lists it.
 
-use crate::common::{fixture_bytes, MemDev};
+use crate::common::fixture_device;
 use fs_squashfs::records::{inode_at, listing_at};
 use fs_squashfs::{Inode, Volume};
 
@@ -43,8 +43,7 @@ fn same(a: &Inode, b: &Inode) {
 
 #[test]
 fn every_record_decodes_as_the_strict_reader_decodes_it() {
-    let bytes = fixture_bytes();
-    let volume = Volume::open(MemDev::arc(bytes)).unwrap();
+    let volume = Volume::open(fixture_device()).unwrap();
     let fs = volume.filesystem().unwrap();
     let inodes = volume.inode_table();
     let dirs = volume.directory_table();
@@ -89,7 +88,7 @@ fn every_record_decodes_as_the_strict_reader_decodes_it() {
 
 #[test]
 fn a_reference_to_no_block_is_a_fault_not_a_panic() {
-    let volume = Volume::open(MemDev::arc(fixture_bytes())).unwrap();
+    let volume = Volume::open(fixture_device()).unwrap();
     let inodes = volume.inode_table();
     let fault = inode_at(&inodes, 7 << 16, 4096).unwrap_err();
     assert!(

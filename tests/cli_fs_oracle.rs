@@ -18,6 +18,7 @@
 //! Every tool call runs in the harness VM.
 
 use crate::cli_support::*;
+use crate::common;
 use fs_squashfs_test_support::{mksquashfs_from_guest_tree, oracle, ScratchDir};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -359,38 +360,39 @@ fn without_extended_attributes() {
     assert!(get.contains("\"no_xattrs\""), "{get}");
 }
 
-/// Copy `image` to `path` with `damage` applied.
-fn damaged(image: &Path, path: &Path, damage: impl FnOnce(&mut Vec<u8>)) -> String {
-    let mut bytes = std::fs::read(image).unwrap();
-    damage(&mut bytes);
-    std::fs::write(path, bytes).unwrap();
+/// Copy `image` to `path` on disk, then apply `damage` to the copy.
+fn damaged(image: &Path, path: &Path, damage: impl FnOnce(&Path)) -> String {
+    std::fs::copy(image, path).unwrap();
+    damage(path);
     path.display().to_string()
 }
 
 #[test]
 fn a_damaged_image_is_refused_by_unsquashfs_and_by_the_tool() {
     let built = build("damaged", "gzip", &[]);
-    let inode_table = {
-        let bytes = std::fs::read(&built.image).unwrap();
-        u64::from_le_bytes(bytes[0x40..0x48].try_into().unwrap()) as usize
-    };
+    let inode_table = u64::from_le_bytes(
+        common::read_image_range(&built.image, 0x40, 8)
+            .try_into()
+            .unwrap(),
+    );
     let cases = [
         (
             "a bad magic",
-            damaged(&built.image, &built._dir.join("magic.sqfs"), |b| {
-                b[..4].copy_from_slice(b"XXXX")
+            damaged(&built.image, &built._dir.join("magic.sqfs"), |p| {
+                common::write_image_range(p, 0, b"XXXX")
             }),
         ),
         (
             "a truncated image",
-            damaged(&built.image, &built._dir.join("cut.sqfs"), |b| {
-                b.truncate(b.len() / 2)
+            damaged(&built.image, &built._dir.join("cut.sqfs"), |p| {
+                let file = std::fs::OpenOptions::new().write(true).open(p).unwrap();
+                file.set_len(file.metadata().unwrap().len() / 2).unwrap()
             }),
         ),
         (
             "a damaged metadata block",
-            damaged(&built.image, &built._dir.join("meta.sqfs"), |b| {
-                b[inode_table + 4..inode_table + 20].fill(0xFF)
+            damaged(&built.image, &built._dir.join("meta.sqfs"), |p| {
+                common::write_image_range(p, inode_table + 4, &[0xFF; 16])
             }),
         ),
     ];

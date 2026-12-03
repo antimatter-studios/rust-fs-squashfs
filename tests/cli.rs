@@ -12,7 +12,11 @@
 //! `target`.
 
 use crate::cli_support::*;
-use crate::common::{self, basic_big_bin, basic_fixture_path, embed_at_offset, fixture_bytes};
+use crate::common::{
+    self, assert_images_equal, basic_big_bin, basic_fixture_path, embed_at_offset, fixture_volume,
+    image_volume_sized,
+};
+use fs_core::test_support::FileVolume;
 use std::process::Output;
 
 fn fixture() -> String {
@@ -171,7 +175,7 @@ fn get_reports_the_canonical_keys_and_squashfs_own() {
     assert_eq!(json_field(&get, "dirty"), "false");
     assert_eq!(json_field(&get, "compression"), "gzip");
     assert_eq!(json_field(&get, "version"), "4.0");
-    let fs = common::open_image(fixture_bytes());
+    let fs = common::open_image_path(&basic_fixture_path());
     assert_eq!(
         json_field(&get, "total_bytes"),
         fs.sb.bytes_used.to_string()
@@ -202,7 +206,7 @@ fn get_one_key_and_a_dotted_key() {
 
 #[test]
 fn every_verb_that_would_change_the_image_is_refused_as_read_only() {
-    let before = fixture_bytes();
+    let before = fixture_volume();
     for verb in [
         &["write", "/new"][..],
         &["mkdir", "/newdir"],
@@ -212,19 +216,17 @@ fn every_verb_that_would_change_the_image_is_refused_as_read_only() {
         let err = refused(&on_fixture(verb), 3);
         assert!(err.contains("SquashFS is read-only"), "{verb:?}: {err}");
     }
-    assert!(
-        fixture_bytes() == before,
-        "a refused verb changed the image"
-    );
+    // A refused verb changed the image if the fixture no longer matches
+    // the copy taken before.
+    assert_images_equal(&basic_fixture_path(), before.path());
 }
 
 // ---- --offset ------------------------------------------------------------
 
 #[test]
 fn offset_reaches_an_image_embedded_in_a_larger_one() {
-    let (padded, offset) = embed_at_offset(&fixture_bytes(), 1 << 20);
-    let img = image_path("embedded");
-    std::fs::write(&img, padded).unwrap();
+    let (padded, offset) = embed_at_offset(&basic_fixture_path(), 1 << 20);
+    let img = padded.path().display().to_string();
     let offset = offset.to_string();
     let out = ok(tool("fs.squashfs").args(["--offset", &offset, &img, "read", "/hello.txt"]));
     assert_eq!(out.stdout, b"hi\n");
@@ -256,25 +258,24 @@ fn a_missing_or_foreign_or_damaged_image_is_a_structured_failure() {
     );
     assert!(err.contains("open "), "{err}");
 
-    let zeros = image_path("zeros");
-    std::fs::write(&zeros, vec![0u8; 8192]).unwrap();
+    let zeros_volume = FileVolume::new("cli-zeros", 8192);
+    let zeros = zeros_volume.path().display().to_string();
     let err = refused(
         &tool("fs.squashfs").args([&zeros, "get"]).output().unwrap(),
         1,
     );
     assert!(err.contains("is not a readable SquashFS image"), "{err}");
 
-    let mut bad_magic = fixture_bytes();
-    bad_magic[0] ^= 0xFF;
-    let path = image_path("bad-magic");
-    std::fs::write(&path, bad_magic).unwrap();
+    let bad_magic = fixture_volume();
+    bad_magic.write(0, &[bad_magic.read(0, 1)[0] ^ 0xFF]);
+    let path = bad_magic.path().display().to_string();
     refused(
         &tool("fs.squashfs").args([&path, "ls"]).output().unwrap(),
         1,
     );
 
-    let cut = image_path("truncated");
-    std::fs::write(&cut, &fixture_bytes()[..4096]).unwrap();
+    let cut_volume = image_volume_sized(&basic_fixture_path(), 4096);
+    let cut = cut_volume.path().display().to_string();
     for verb in ["ls", "get"] {
         refused(&tool("fs.squashfs").args([&cut, verb]).output().unwrap(), 1);
     }

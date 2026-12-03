@@ -4,18 +4,18 @@
 //!
 //! The kernel's verdict on the same corruptions is `volume_kernel.rs`.
 
-use crate::common::{self, fixture_bytes, MemDev};
+use crate::common::{
+    self, basic_fixture_path, fixture_device, fixture_len, fixture_volume, image_volume_sized,
+    read_image_range,
+};
+use fs_core::test_support::FileVolume;
 use fs_squashfs::{DamageKind, Error, Filesystem, SuperblockRule, Volume};
-
-fn put(bytes: &mut [u8], at: usize, value: &[u8]) {
-    bytes[at..at + value.len()].copy_from_slice(value);
-}
 
 #[test]
 fn a_healthy_image_opens_with_no_faults_and_reads_its_raw_bytes() {
-    let bytes = fixture_bytes();
-    let volume = Volume::open(MemDev::arc(bytes.clone())).expect("open the volume");
-    assert_eq!(volume.device_size(), bytes.len() as u64);
+    let len = fixture_len();
+    let volume = Volume::open(fixture_device()).expect("open the volume");
+    assert_eq!(volume.device_size(), len);
     assert!(volume.superblock_faults().is_empty());
     let health = volume.health();
     assert!(health.opens(), "{:?}", health.refusal);
@@ -29,9 +29,12 @@ fn a_healthy_image_opens_with_no_faults_and_reads_its_raw_bytes() {
 
     // The last 10 bytes ask for 16: a short count, not an error.
     let mut tail = [0u8; 16];
-    let end = bytes.len() as u64;
+    let end = len;
     assert_eq!(volume.read_raw(end - 10, &mut tail).unwrap(), 10);
-    assert_eq!(&tail[..10], &bytes[bytes.len() - 10..]);
+    assert_eq!(
+        &tail[..10],
+        &read_image_range(&basic_fixture_path(), end - 10, 10)[..]
+    );
     assert_eq!(volume.read_raw(end, &mut tail).unwrap(), 0);
 
     let fs = volume.filesystem().expect("the strict open accepts it");
@@ -40,8 +43,7 @@ fn a_healthy_image_opens_with_no_faults_and_reads_its_raw_bytes() {
 
 #[test]
 fn each_superblock_corruption_opens_and_names_the_field_the_strict_open_refuses() {
-    let base = fixture_bytes();
-    let size = base.len() as u64;
+    let size = fixture_len();
     let cases: Vec<(&str, usize, Vec<u8>, &str, SuperblockRule)> = vec![
         (
             "magic",
@@ -87,9 +89,9 @@ fn each_superblock_corruption_opens_and_names_the_field_the_strict_open_refuses(
         ),
     ];
     for (what, at, value, field, rule) in cases {
-        let mut bytes = base.clone();
-        put(&mut bytes, at, &value);
-        let volume = Volume::open(MemDev::arc(bytes.clone()))
+        let damaged = fixture_volume();
+        damaged.write(at as u64, &value);
+        let volume = Volume::open(damaged.read_only())
             .unwrap_or_else(|e| panic!("[{what}] the volume must open on any superblock: {e}"));
         let faults = volume.superblock_faults();
         let first = faults
@@ -105,7 +107,7 @@ fn each_superblock_corruption_opens_and_names_the_field_the_strict_open_refuses(
             "[{what}] the fault points at the field"
         );
 
-        let strict = match Filesystem::open(MemDev::arc(bytes)) {
+        let strict = match Filesystem::open(damaged.read_only()) {
             Ok(_) => panic!("[{what}] the strict open accepted a corrupted superblock"),
             Err(e) => e,
         };
@@ -122,9 +124,8 @@ fn each_superblock_corruption_opens_and_names_the_field_the_strict_open_refuses(
 
 #[test]
 fn a_truncated_image_reports_bytes_used_past_its_end() {
-    let mut bytes = fixture_bytes();
-    bytes.truncate(bytes.len() / 2);
-    let volume = Volume::open(MemDev::arc(bytes)).expect("a superblock is there");
+    let cut = image_volume_sized(&basic_fixture_path(), fixture_len() / 2);
+    let volume = Volume::open(cut.read_only()).expect("a superblock is there");
     let damage = volume.health().damage();
     assert_eq!(damage[0].kind, DamageKind::Mismatch);
     assert_eq!((damage[0].offset, damage[0].length), (0x28, 8));
@@ -139,7 +140,8 @@ fn a_truncated_image_reports_bytes_used_past_its_end() {
 
 #[test]
 fn a_device_shorter_than_a_superblock_does_not_open() {
-    match Volume::open(MemDev::arc(vec![0u8; 95])) {
+    let short = FileVolume::new("squashfs-short", 95);
+    match Volume::open(short.read_only()) {
         Err(Error::BadSuperblock(why)) => assert!(why.contains("shorter"), "{why}"),
         Err(e) => panic!("wrong refusal: {e}"),
         Ok(_) => panic!("95 bytes opened as a volume"),

@@ -45,7 +45,7 @@ fn tree() -> common::Node {
 fn the_layers_conform_and_list_what_the_kernel_lists() {
     for comp in ["gzip", "xz", "lz4", "zstd", "lzo"] {
         let art = common::build_with_mksquashfs(comp, &tree());
-        let volume = SquashfsVolume::open(common::MemDev::arc(art.bytes.clone())).expect("open");
+        let volume = SquashfsVolume::open(art.device()).expect("open");
         let expected = [
             Expected::file("/hello.txt", b"hello\n"),
             Expected::file("/sub/big.bin", &pattern(700_000)),

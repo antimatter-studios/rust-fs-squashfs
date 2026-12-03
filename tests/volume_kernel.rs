@@ -5,9 +5,9 @@
 //! `volume.rs` has the same corruptions over the committed fixture; this
 //! is the independent half, on an image `mksquashfs` made.
 
-use crate::common::{self, dir, file, pattern, MemDev};
+use crate::common::{self, dir, file, pattern};
 use fs_squashfs::Volume;
-use fs_squashfs_test_support::{guest_kernel_refusal, guest_kernel_report, ScratchDir};
+use fs_squashfs_test_support::{guest_kernel_refusal, guest_kernel_report};
 
 #[test]
 fn the_superblock_faults_the_volume_reports_are_ones_the_kernel_refuses() {
@@ -16,9 +16,9 @@ fn the_superblock_faults_the_volume_reports_are_ones_the_kernel_refuses() {
         ("big.bin", file(&pattern(300_000))),
     ]);
     let art = common::build_with_mksquashfs("gzip", &tree);
-    let size = art.bytes.len() as u64;
+    let size = art.size();
 
-    let intact = Volume::open(MemDev::arc(art.bytes.clone())).expect("open");
+    let intact = Volume::open(art.device()).expect("open");
     assert!(intact.health().opens());
     let report = guest_kernel_report(art.path.to_str().unwrap(), "the intact image");
     assert!(
@@ -26,7 +26,7 @@ fn the_superblock_faults_the_volume_reports_are_ones_the_kernel_refuses() {
         "the kernel mounted the intact image but listed no big.bin: {report:?}"
     );
 
-    let cases: [(&str, usize, Vec<u8>, &str); 5] = [
+    let cases: [(&str, u64, Vec<u8>, &str); 5] = [
         ("magic", 0x00, b"XXXX".to_vec(), "magic"),
         (
             "major version",
@@ -48,12 +48,13 @@ fn the_superblock_faults_the_volume_reports_are_ones_the_kernel_refuses() {
             "bytes_used",
         ),
     ];
-    let scratch = ScratchDir::new("volume-kernel");
-    for (n, (what, at, value, field)) in cases.into_iter().enumerate() {
-        let mut bytes = art.bytes.clone();
-        bytes[at..at + value.len()].copy_from_slice(&value);
+    for (what, at, value, field) in cases {
+        // Each damaged copy sits beside the image, where the kernel in the
+        // guest can mount it.
+        let damaged = art.copy();
+        damaged.write(at, &value);
 
-        let volume = Volume::open(MemDev::arc(bytes.clone())).expect("the volume opens");
+        let volume = Volume::open(damaged.read_only()).expect("the volume opens");
         let faults = volume.superblock_faults();
         assert_eq!(
             faults.first().map(|f| f.field),
@@ -65,8 +66,6 @@ fn the_superblock_faults_the_volume_reports_are_ones_the_kernel_refuses() {
             "[{what}] the strict open accepted it"
         );
 
-        let path = scratch.join(&format!("case-{n}.sqfs"));
-        std::fs::write(&path, &bytes).expect("write the damaged image");
-        guest_kernel_refusal(path.to_str().unwrap(), what);
+        guest_kernel_refusal(damaged.path().to_str().unwrap(), what);
     }
 }
