@@ -293,8 +293,9 @@ chore staticlib   # what the app links
 On a host that is not Linux, `chore test` runs the whole suite **inside the
 guest** instead (`chore test:vm`). Not a reduced run and not a skip.
 
-CI is four jobs — `unit`, `test` (x86_64, with the VM), `test (aarch64)` and
-`suite in the guest` — aggregated by `ci-ok`, which is the one required check.
+CI is three jobs — `unit`, `test` (x86_64, with the VM) and `test (aarch64)` —
+aggregated by `ci-ok`, which is the one required check. `suite in the guest`
+(`chore test:vm`) runs weekly and on demand, in `guest-suite.yml`.
 
 ## Keep the features page current
 

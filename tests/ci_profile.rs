@@ -1289,8 +1289,30 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
 
     // jobs.suite-in-vm — the whole suite built and run INSIDE the guest,
     // which is how a host that is not Linux runs it.
-    let in_vm = job(&document, "suite-in-vm", &path);
-    assert_full_profile_job(in_vm, "suite-in-vm", "ci.yml");
+    // It runs every test the jobs above run, so it is in guest-suite.yml,
+    // weekly and on demand, and never on a pull request or in the queue.
+    assert!(
+        field(&document, "jobs")
+            .and_then(|jobs| field(jobs, "suite-in-vm"))
+            .is_none(),
+        "jobs.suite-in-vm runs weekly in guest-suite.yml, not in ci.yml"
+    );
+    let guest_path = workflow_path("guest-suite.yml");
+    let guest_text = read_or_panic(&guest_path);
+    let guest = load_document(&guest_text, &guest_path);
+    let in_vm = job(&guest, "suite-in-vm", &guest_path);
+    assert_unconditional(in_vm, "suite-in-vm", "guest-suite.yml");
+    let on = field(&guest, "on").expect("guest-suite.yml has triggers");
+    for event in ["pull_request", "merge_group", "push"] {
+        assert!(
+            field(on, event).is_none(),
+            "guest-suite.yml must not run on {event}: it is the weekly run"
+        );
+    }
+    assert!(
+        field(on, "schedule").is_some(),
+        "guest-suite.yml runs on a schedule"
+    );
     let in_vm_steps = steps_of(in_vm, "suite-in-vm");
     assert!(
         runs_chore(in_vm_steps, "test:vm"),
@@ -3200,7 +3222,7 @@ fn profile_events_publish_the_plan_and_full_jobs_remain_required() {
         assert_eq!(
             String::from_utf8(skipped.stdout).unwrap().trim(),
             if expected == "quick" {
-                "test test-arm64 suite-in-vm cli"
+                "test test-arm64 cli"
             } else {
                 ""
             }
@@ -3230,8 +3252,8 @@ fn profile_events_publish_the_plan_and_full_jobs_remain_required() {
             ("${{ github.event_name }}", "pull_request"),
             ("echo \"profile=$profile\" >> \"$GITHUB_OUTPUT\"", "true"),
             (
-                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-gate, cli, semver-gate, semver, ci-ok-gate]",
-                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-gate, cli, semver-gate, semver, ci-ok-gate]",
+                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-gate, cli, semver-gate, semver, ci-ok-gate]",
+                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test-arm64-gate, test-arm64, cli-gate, cli, semver-gate, semver, ci-ok-gate]",
             ),
             ("if: always()", "if: false"),
             ("  test:\n", "  test:\n    continue-on-error: true\n"),

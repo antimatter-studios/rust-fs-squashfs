@@ -1,0 +1,114 @@
+name: guest suite
+
+# THE WHOLE SUITE, BUILT AND RUN INSIDE THE LINUX GUEST, ONCE A WEEK.
+#
+# `chore test:vm` runs every test a second time, inside the
+# fs-linux-test-harness guest, the way a developer on a Mac runs them: the
+# host has no usable toolchain for these tests, so the guest builds and
+# runs all of them. It runs on a Linux KVM runner, so it tests that path,
+# not macOS itself.
+#
+# It used to be a job in ci.yml and ran on every pull request and in the
+# merge queue. Every test it runs already runs there, in ci.yml's other
+# jobs; what this adds is only that the in-guest path still works, and
+# that path changes when the harness or the toolchain does, not with each
+# pull request. Measured over a day it cost 5 to 8 minutes and about 4 GB written per run, so it
+# runs weekly and on demand instead (Actions > guest suite > Run workflow),
+# against main.
+#
+# Its steps are the ones it had in ci.yml, where it needed no other job.
+#
+# A failed scheduled run opens a ci-failure issue, or comments on the open
+# one (the last job), because a scheduled failure notifies no one.
+
+on:
+  schedule:
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CHORE_VERSION: "0.11.0"
+  FLTH_RESOURCE_PROFILE: low
+
+jobs:
+  suite-in-vm-gate:
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64-kvm
+
+  suite-in-vm:
+    name: suite in the guest (the macOS path)
+    needs: suite-in-vm-gate
+    runs-on: ${{ needs.suite-in-vm-gate.outputs.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: C toolchain for the gated runner
+        run: bash scripts/ci-ensure-build-essential.sh
+      - name: Install chore
+        run: scripts/ci-install-chore.sh
+      - name: chore siblings
+        run: chore siblings
+      - name: Upstream virtiofsd 1.14.0
+        # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
+        # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
+        # match LINUX_HARNESS_REF in chores.yml.
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.11.1
+      - name: KVM, QEMU and Vagrant
+        id: vm-host
+        run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      - name: Cache the Vagrant box
+        uses: actions/cache@v4
+        with:
+          path: ~/.vagrant.d/boxes
+          key: ${{ steps.vm-host.outputs.box-cache-key }}
+      # NO RUST ON THE HOST for this job, deliberately: the guest has its
+      # own pinned toolchain and builds the suite with it. A host cargo
+      # here would only hide the guest's toolchain going missing.
+      - name: chore test:vm
+        run: chore test:vm
+      - name: Keep the tier logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier-logs-suite-in-vm
+          path: tmp/logs/*.log
+          if-no-files-found: error
+
+  # A FAILED WEEK IS FILED, NOT LOST. A scheduled run's failure notifies no
+  # one, so it opens a ci-failure issue, or comments on the open one, naming
+  # the run: the same step rust-fs-bcachefs uses for its nightly fuzz run.
+  # The label is made first in case this repository has none yet.
+  file-failure:
+    needs: [suite-in-vm-gate, suite-in-vm]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: File a failed scheduled run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="The weekly guest suite failed"
+          gh label create ci-failure --repo "$GITHUB_REPOSITORY" --color B60205 \
+              --description "A scheduled CI run failed" 2>/dev/null || true
+          open="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label ci-failure \
+              --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --label ci-failure --title "$title" \
+                --body "The scheduled guest suite (\`chore test:vm\`, the whole suite built and run inside the Linux guest) failed: $RUN_URL. Its tier log is in the run's tier-logs-suite-in-vm artifact."
+          fi
