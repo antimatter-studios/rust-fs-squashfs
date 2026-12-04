@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # `chore lint` runs rust-fs-core's ci-gate outside GitHub Actions, where the
 # workflow's top-level env is never exported. The profile-conditional jobs
-# (`test`, `test-arm64`, `suite-in-vm`, `cli`) are declared non-gating only
+# (`test`, `test-arm64`, `cli`) are declared non-gating only
 # there, in ci.yml's `CI_GATE_NON_GATING`. A checker that reads that
 # declaration from the process environment alone passes in CI and fails on
 # every developer's machine (#184).

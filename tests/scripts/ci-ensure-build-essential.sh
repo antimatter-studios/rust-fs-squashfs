@@ -13,7 +13,8 @@ import yaml
 workflows = Path(sys.argv[1])
 helper = "scripts/ci-ensure-build-essential.sh"
 affected = {
-    "ci.yml": ("unit", "test", "test-arm64", "suite-in-vm", "cli", "semver"),
+    "ci.yml": ("unit", "test", "test-arm64", "cli", "semver"),
+    "guest-suite.yml": ("suite-in-vm",),
     "fuzz.yml": ("fuzz",),
     "release.yml": ("test", "publish"),
 }
