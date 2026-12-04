@@ -37,18 +37,33 @@ gate() {
 
 SANDBOX="$(mktemp -d)"
 trap 'rm -rf "$SANDBOX"' EXIT
-mkdir -p "$SANDBOX/.github/workflows"
+mkdir -p "$SANDBOX/.github/workflows" "$SANDBOX/ready/.github/workflows"
 cp "$REPO/.github-guard" "$SANDBOX/.github-guard"
-reset() { cp "$REPO/$WF" "$SANDBOX/$WF"; }
+cp "$REPO/.github-guard" "$SANDBOX/ready/.github-guard"
+# The workflow as it runs for a ready pull request or a merge group, as
+# scripts/check-ready-ci-gate.sh hands it to the checker: without the draft
+# guard, which is true on every event but a draft pull request.
+READY="$SANDBOX/ready"
+draft_guard="github.event_name != 'pull_request' || !github.event.pull_request.draft"
+awk -v guard="$draft_guard" '
+    $0 == "    if: " guard { next }
+    $0 == "    if: (" guard ") && always()" { $0 = "    if: always()" }
+    index($0, "    if: (" guard ") && (") == 1 && substr($0, length($0)) == ")" {
+        prefix = "    if: (" guard ") && ("
+        $0 = "    if: " substr($0, length(prefix) + 1, length($0) - length(prefix) - 1)
+    }
+    { print }
+' "$REPO/$WF" > "$READY/$WF"
+reset() { cp "$READY/$WF" "$SANDBOX/$WF"; }
 
 # The real workflow, read the way `chore lint` reads it.
-out="$(gate "$REPO")" || fail "the unchanged workflow fails without CI's env: $out"
+out="$(gate "$READY")" || fail "the unchanged workflow fails without CI's env: $out"
 
 # The declaration the checker used is the workflow's: drop one job from it
 # and that job is reported.
 reset
 sed -i.t 's/^\(  CI_GATE_NON_GATING: "[^"]*\) cli \([^"]*\)"/\1 \2"/' "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
-if cmp -s "$SANDBOX/$WF" "$REPO/$WF"; then
+if cmp -s "$SANDBOX/$WF" "$READY/$WF"; then
     fail "the declaration was not edited, so the next case proves nothing"
 fi
 if out="$(gate "$SANDBOX")"; then
@@ -89,7 +104,7 @@ elif ! grep -q 'without being declared non-gating' <<<"$out"; then
 fi
 
 # The process environment still wins, including empty: no exemptions at all.
-if out="$(gate "$REPO" CI_GATE_NON_GATING=)"; then
+if out="$(gate "$READY" CI_GATE_NON_GATING=)"; then
     fail "an explicit empty CI_GATE_NON_GATING passes"
 fi
 

@@ -43,6 +43,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
@@ -89,6 +90,7 @@ jobs:
   # harness VM run only when the answer is true, and ci-ok accepts their skip
   # when, and only when, it is false.
   changes-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -98,6 +100,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: changes (does this need the full pipeline?)
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
@@ -462,6 +465,7 @@ jobs:
   # that passed, and an aggregate that only ran when its needs succeeded
   # would be skipped itself — and a skipped required check never reports.
   semver-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -471,6 +475,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   semver:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # `chore check:semver`: this tree's public API against the newest
     # version on crates.io, refusing a break the version in Cargo.toml does
     # not declare. Why, and what it cannot see, is at the top of
@@ -515,7 +520,7 @@ jobs:
 
   ci-ok-gate:
     needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-gate, cli, semver-gate, semver]
-    if: always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -526,7 +531,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    if: always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-gate, cli, semver-gate, semver, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:

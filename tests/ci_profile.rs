@@ -72,6 +72,19 @@ fn manifest_dir() -> PathBuf {
 /// that skipped when the file was missing would reproduce the exact
 /// blindness the guard exists to prevent.
 fn read_or_panic(path: &Path) -> String {
+    let text = read_raw_or_panic(path);
+    if path.extension().is_some_and(|ext| ext == "yml")
+        && path
+            .parent()
+            .is_some_and(|dir| dir.ends_with(".github/workflows"))
+    {
+        as_ready(&text)
+    } else {
+        text
+    }
+}
+
+fn read_raw_or_panic(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| {
         panic!(
             "cannot read {}: {e}. This guard must fail rather than skip: a \
@@ -80,6 +93,38 @@ fn read_or_panic(path: &Path) -> String {
             path.display()
         )
     })
+}
+
+/// A workflow as it runs for a ready pull request, a merge group, a push or
+/// a dispatch: the draft guard (see `READY_PR`) is true on all of them, so
+/// the guards here read the workflow without it, as
+/// scripts/check-ready-ci-gate.sh hands it to rust-fs-core's ci-gate.
+/// `pull_request_workflows_skip_runner_allocation_for_drafts` reads the
+/// raw file and holds the guard itself.
+fn as_ready(text: &str) -> String {
+    let bare = format!("    if: {READY_PR}");
+    let always = format!("    if: ({READY_PR}) && always()");
+    let wrapped = format!("    if: ({READY_PR}) && (");
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches('\n');
+        let end = &line[body.len()..];
+        if body == bare {
+            continue;
+        } else if body == always {
+            out.push_str("    if: always()");
+        } else if let Some(rest) = body
+            .strip_prefix(&wrapped)
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            out.push_str("    if: ");
+            out.push_str(rest);
+        } else {
+            out.push_str(body);
+        }
+        out.push_str(end);
+    }
+    out
 }
 
 /// Every `cargo test` invocation in a workflow that would be compiled
@@ -1490,9 +1535,9 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
             cmd,
             ChoreCmd::Shell { keys, command }
                 if !carries_any(keys, &NON_GATING_CMD_KEYS)
-                    && command.trim() == "bash ../rust-fs-core/scripts/ci-gate.sh"
+                    && command.trim() == "bash scripts/check-ready-ci-gate.sh"
         )),
-        "chores.yml `lint` must run `bash ../rust-fs-core/scripts/ci-gate.sh`: it is the only check that \
+        "chores.yml `lint` must run `bash scripts/check-ready-ci-gate.sh` (rust-fs-core's ci-gate on the ready workflow): it is the only check that \
          `.github-guard` requires `ci-ok` and nothing else, and CI runs it through `lint` \
          or not at all"
     );
@@ -3781,4 +3826,116 @@ fn every_optimized_test_tier_uses_the_lto_free_profile() {
         !chores.contains("scripts/test.sh --locked --release"),
         "test tiers must not select the release profile"
     );
+}
+
+/// The draft switch: a draft pull request takes no runner, and marking it
+/// ready for review starts its full pipeline (the rollout of
+/// rust-fs-ext4#723).
+///
+/// GitHub's default `pull_request` types are opened, synchronize and
+/// reopened, so without `ready_for_review` a draft turned ready starts
+/// nothing. And GitHub starts a draft's run like any other, so every job
+/// that could take a runner on its own -- one with no `needs:`, or one whose
+/// condition overrides the implicit `success()` so a skipped dependency does
+/// not stop it -- must say false for a draft. The guard is true on every
+/// other event, so push, merge_group and workflow_dispatch runs, and the
+/// `ci-ok` they report, are unchanged. A workflow that runs only when a pull
+/// request closes takes no runner while it is a draft, so it is left alone.
+const READY_PR: &str = "github.event_name != 'pull_request' || !github.event.pull_request.draft";
+
+fn draft_switch_workflows() -> PathBuf {
+    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    while !dir.join(".github/workflows").is_dir() {
+        assert!(dir.pop(), "no .github/workflows above the crate");
+    }
+    dir.join(".github/workflows")
+}
+
+fn draft_switch_types(on: &Yaml) -> Option<Vec<String>> {
+    let pr = match on {
+        _ if on.as_str() == Some("pull_request") => return Some(Vec::new()),
+        _ if on.as_sequence().is_some() => {
+            let named = on
+                .as_sequence()?
+                .iter()
+                .any(|t| t.as_str() == Some("pull_request"));
+            return named.then(Vec::new);
+        }
+        _ => field(on, "pull_request")?,
+    };
+    Some(
+        field(pr, "types")
+            .and_then(Yaml::as_sequence)
+            .map(|types| {
+                types
+                    .iter()
+                    .filter_map(|t| t.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    )
+}
+
+#[test]
+fn pull_request_workflows_skip_runner_allocation_for_drafts() {
+    let mut failures = Vec::new();
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(draft_switch_workflows())
+        .expect("read the workflow directory")
+        .map(|entry| entry.expect("read a workflow entry").path())
+        .filter(|path| {
+            matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("yml" | "yaml")
+            )
+        })
+        .collect();
+    entries.sort();
+    for path in entries {
+        let text = read_raw_or_panic(&path);
+        let documents = Yaml::load_from_str(&text).expect("a workflow parses as YAML");
+        let Some(document) = documents.first() else {
+            continue;
+        };
+        let Some(types) = field(document, "on").and_then(draft_switch_types) else {
+            continue;
+        };
+        if !types.is_empty() && types.iter().all(|t| t == "closed") {
+            continue;
+        }
+        for event in ["opened", "synchronize", "reopened", "ready_for_review"] {
+            if !types.iter().any(|t| t == event) {
+                failures.push(format!(
+                    "{}: missing pull_request.types entry {event}",
+                    path.display()
+                ));
+            }
+        }
+        let Some(jobs) = field(document, "jobs").and_then(Yaml::as_mapping) else {
+            continue;
+        };
+        for (name, body) in jobs.iter() {
+            let name = name.as_str().unwrap_or("?");
+            let has_needs = field(body, "needs").is_some_and(|needs| {
+                needs.as_str().is_some()
+                    || needs.as_sequence().is_some_and(|needs| !needs.is_empty())
+            });
+            let condition = field(body, "if").and_then(Yaml::as_str).unwrap_or_default();
+            let compact: String = condition.split_whitespace().collect();
+            // A skipped dependency stops a job unless its condition
+            // overrides GitHub's implicit success() status check.
+            let overrides_success = ["always()", "cancelled()", "failure()", "success()"]
+                .iter()
+                .any(|function| compact.contains(function));
+            if (!has_needs || overrides_success)
+                && condition.trim() != READY_PR
+                && !condition.trim().starts_with(&format!("({READY_PR}) && "))
+            {
+                failures.push(format!(
+                    "{}: jobs.{name} needs a draft guard",
+                    path.display()
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
