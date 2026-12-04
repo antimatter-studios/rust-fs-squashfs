@@ -86,7 +86,7 @@ rust-fs-squashfs doctor --text                         # is the fs.squashfs on P
 
 A result is JSON on stdout (`--text` for people); a failure is `{"error": "...", "code": N}` on stderr, `N` being the exit status: 1 failed, 2 the command line was wrong, 3 the format cannot do that, 5 a tree transfer left some items out. `--version` prints `<tool> (rust-fs-squashfs) <version>`.
 
-`write PATH [--at BYTES]`, `mkdir PATH [--parents]` (`-p`), `rm PATH`,
+`write PATH [--at BYTES] [--atomic]`, `mkdir PATH [--parents]` (`-p`), `rm PATH`,
 `rmdir PATH`, `mv SOURCE PATH`, `ln [-s|--symbolic] TARGET PATH`,
 `truncate PATH BYTES`, `set KEY VALUE` and `resize SIZE [--force]` exist
 and answer "SquashFS is read-only" with status 3 and nothing on stdout.
