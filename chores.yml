@@ -400,7 +400,7 @@ tasks:
       # The one place CI runs ci-gate: .github-guard must require ci-ok and
       # nothing else, and no test checks that half. #118 dropped the ci.yml
       # step that used to run it, and nothing noticed.
-      - bash ../rust-fs-core/scripts/ci-gate.sh
+      - bash scripts/check-ready-ci-gate.sh
       # The family scripts are rust-fs-core's alone: fails on a committed copy,
       # or a call to a local copy.
       - bash ../rust-fs-core/scripts/family-check.sh
@@ -684,4 +684,4 @@ tasks:
     # floor the gate itself enforces -- so the suite could satisfy its floor
     # partly by checking its own CI config.
     cmds:
-      - bash ../rust-fs-core/scripts/ci-gate.sh
+      - bash scripts/check-ready-ci-gate.sh
