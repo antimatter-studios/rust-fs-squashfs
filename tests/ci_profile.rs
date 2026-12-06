@@ -1332,42 +1332,71 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
         );
     }
 
-    // jobs.suite-in-vm — the whole suite built and run INSIDE the guest,
-    // which is how a host that is not Linux runs it.
-    // It runs every test the jobs above run, so it is in guest-suite.yml,
-    // weekly and on demand, and never on a pull request or in the queue.
+    // jobs.guest-smoke — the guest boots, and this repository's guest tooling
+    // answers, in ONE job. The whole suite built and run INSIDE the guest is
+    // NOT in CI: `chore test:vm` runs every test the jobs above run, so it
+    // repeated them, and a macOS developer runs it themselves. What CI keeps
+    // is the thin check that the in-guest path itself still works.
+    //
+    // guest-suite.yml held that whole in-guest suite weekly; it is gone, and
+    // asserted gone, because a workflow that leaves CI silently is a workflow
+    // that comes back as a second copy of the suite.
     assert!(
         field(&document, "jobs")
             .and_then(|jobs| field(jobs, "suite-in-vm"))
             .is_none(),
-        "jobs.suite-in-vm runs weekly in guest-suite.yml, not in ci.yml"
-    );
-    let guest_path = workflow_path("guest-suite.yml");
-    let guest_text = read_or_panic(&guest_path);
-    let guest = load_document(&guest_text, &guest_path);
-    let in_vm = job(&guest, "suite-in-vm", &guest_path);
-    assert_unconditional(in_vm, "suite-in-vm", "guest-suite.yml");
-    let on = field(&guest, "on").expect("guest-suite.yml has triggers");
-    for event in ["pull_request", "merge_group", "push"] {
-        assert!(
-            field(on, event).is_none(),
-            "guest-suite.yml must not run on {event}: it is the weekly run"
-        );
-    }
-    assert!(
-        field(on, "schedule").is_some(),
-        "guest-suite.yml runs on a schedule"
-    );
-    let in_vm_steps = steps_of(in_vm, "suite-in-vm");
-    assert!(
-        runs_chore(in_vm_steps, "test:vm"),
-        "jobs.suite-in-vm must run `chore test:vm`, or the in-guest path rots unnoticed"
+        "jobs.suite-in-vm is not a job in ci.yml: the in-guest suite runs no test \
+         the jobs above do not"
     );
     assert!(
-        in_vm_steps
+        !workflow_path("guest-suite.yml").exists(),
+        "guest-suite.yml is gone: the whole suite in the guest is a macOS \
+         developer's own run (`chore test:vm`), and jobs.guest-smoke is what CI \
+         keeps of the in-guest path"
+    );
+    let smoke = job(&document, "guest-smoke", &path);
+    assert_full_profile_job(smoke, "guest-smoke", "ci.yml");
+    assert_eq!(
+        field(smoke, "runs-on").and_then(Yaml::as_str),
+        Some("${{ needs.guest-smoke-gate.outputs.runner }}"),
+        "jobs.guest-smoke must take its runner from guest-smoke-gate"
+    );
+    assert_gate_picks(&document, "guest-smoke-gate", "linux-x64-kvm");
+    let smoke_steps = steps_of(smoke, "guest-smoke");
+    assert!(
+        runs_chore(smoke_steps, "siblings"),
+        "jobs.guest-smoke must check the harness out with `chore siblings`"
+    );
+    assert!(
+        smoke_steps
+            .iter()
+            .any(|step| run_of(step).trim() == "scripts/guest-smoke.sh"),
+        "jobs.guest-smoke must run scripts/guest-smoke.sh, which boots the guest \
+         and fails naming the check that stopped answering"
+    );
+    assert!(
+        !smoke_steps
+            .iter()
+            .any(|step| chore_invocations(run_of(step))
+                .iter()
+                .any(|task| task == "test:vm")),
+        "jobs.guest-smoke must not run `chore test:vm`: the suite in the guest \
+         runs every test the jobs above run"
+    );
+    assert!(
+        smoke_steps
             .iter()
             .any(|step| run_of(step).contains("ci-setup-linux.sh")),
-        "jobs.suite-in-vm must set the VM host up with the harness's ci-setup-linux.sh"
+        "jobs.guest-smoke must set the VM host up with the harness's ci-setup-linux.sh"
+    );
+    assert!(
+        smoke_steps.iter().any(|step| is_artifact_step(
+            step,
+            "upload-artifact",
+            "tier-logs-guest-smoke"
+        )),
+        "jobs.guest-smoke must keep its tier log as an artifact, or the detail dies \
+         with the runner"
     );
 
     // THERE IS NO jobs.fixtures, AND THAT IS ASSERTED RATHER THAN ASSUMED.
@@ -3267,7 +3296,7 @@ fn profile_events_publish_the_plan_and_full_jobs_remain_required() {
         assert_eq!(
             String::from_utf8(skipped.stdout).unwrap().trim(),
             if expected == "quick" {
-                "test test-arm64 cli"
+                "test test-arm64 cli guest-smoke"
             } else {
                 ""
             }
@@ -3297,8 +3326,8 @@ fn profile_events_publish_the_plan_and_full_jobs_remain_required() {
             ("${{ github.event_name }}", "pull_request"),
             ("echo \"profile=$profile\" >> \"$GITHUB_OUTPUT\"", "true"),
             (
-                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-gate, cli, semver-gate, semver, ci-ok-gate]",
-                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test-arm64-gate, test-arm64, cli-gate, cli, semver-gate, semver, ci-ok-gate]",
+                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, ci-ok-gate]",
+                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, ci-ok-gate]",
             ),
             ("if: always()", "if: false"),
             ("  test:\n", "  test:\n    continue-on-error: true\n"),

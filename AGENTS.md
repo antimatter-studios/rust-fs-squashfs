@@ -293,9 +293,12 @@ chore staticlib   # what the app links
 On a host that is not Linux, `chore test` runs the whole suite **inside the
 guest** instead (`chore test:vm`). Not a reduced run and not a skip.
 
-CI is three jobs — `unit`, `test` (x86_64, with the VM) and `test (aarch64)` —
-aggregated by `ci-ok`, which is the one required check. `suite in the guest`
-(`chore test:vm`) runs weekly and on demand, in `guest-suite.yml`.
+CI is five jobs — `unit`, `test` (x86_64, with the VM), `test (aarch64)`,
+`cli` (the installed tools) and `guest smoke` (the guest boots and its guest
+tooling answers) — aggregated by `ci-ok`, which is the one required check.
+CI does **not** run `chore test:vm`: every test it runs already runs in those
+jobs, so a second in-guest run repeated them. A developer on a Mac runs it
+themselves; `guest smoke` is what notices the in-guest path rotting.
 
 ## Keep the features page current
 

@@ -35,9 +35,9 @@ expect "no event fails"             FAIL  profile
 expect "an empty event fails"       FAIL  profile ""
 
 expect "full + code skips nothing"  ""    skippable full true
-expect "full + docs skips the suites" "test test-arm64" skippable full false
-expect "quick skips the full legs"  "test test-arm64 cli" skippable quick true
-expect "quick + docs skips the same" "test test-arm64 cli" skippable quick false
+expect "full + docs skips the suites" "test test-arm64 guest-smoke" skippable full false
+expect "quick skips the full legs"  "test test-arm64 cli guest-smoke" skippable quick true
+expect "quick + docs skips the same" "test test-arm64 cli guest-smoke" skippable quick false
 expect "a missing profile fails"    FAIL  skippable "" true
 expect "an invalid profile fails"   FAIL  skippable fast true
 expect "a missing code answer fails" FAIL skippable full ""
