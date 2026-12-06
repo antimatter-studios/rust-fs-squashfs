@@ -235,7 +235,15 @@ vars:
   # guest run gets a private disk-backed temporary directory.
   # v0.11.1: ci-setup-linux.sh leaves an already read-write /dev/kvm alone,
   # so a runner with no udev daemon passes setup.
-  LINUX_HARNESS_REF: v0.11.1
+  # v0.11.2: a run profile's preparation waits for a slow QEMU exit instead
+  # of forcing the guest down and refusing the profile.
+  # v0.12.0: runner setup refreshes only the Ubuntu and HashiCorp package
+  # indexes, so an unrelated vendor's outage cannot block installing the VM host.
+  # latest: follow the harness's moving `latest` tag, which each release moves
+  # to itself (owner policy, 2026-12-04); it resolved to v0.13.0 when this
+  # changed. The install-virtiofsd action refs in .github/workflows say
+  # @latest too.
+  LINUX_HARNESS_REF: latest
 
 # The harness's consumer tasks, as `chore vm:<task>`. OPTIONAL because the
 # harness is a sibling that `chore siblings` itself checks out: without
