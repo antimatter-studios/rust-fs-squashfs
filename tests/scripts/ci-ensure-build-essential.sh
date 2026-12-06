@@ -14,7 +14,6 @@ workflows = Path(sys.argv[1])
 helper = "scripts/ci-ensure-build-essential.sh"
 affected = {
     "ci.yml": ("unit", "test", "test-arm64", "cli", "semver"),
-    "guest-suite.yml": ("suite-in-vm",),
     "fuzz.yml": ("fuzz",),
     "release.yml": ("test", "publish"),
 }
@@ -98,4 +97,4 @@ status=0
 run PACKAGE_STATUS=unpacked INSTALL_RESULT=43 || status=$?
 [[ "$status" == 43 ]]
 
-echo "ci-ensure-build-essential: 9 workflow steps and 9 helper cases passed"
+echo "ci-ensure-build-essential: 8 workflow steps and 9 helper cases passed"

@@ -502,6 +502,11 @@ tasks:
 
   test:vm:
     desc: 'The whole suite, compiled and run INSIDE the harness VM (how a Mac runs the Linux tests)'
+    # LOCAL, AND NOT A CI JOB. CI used to run this weekly in guest-suite.yml,
+    # and every test it runs already runs in CI's own jobs, so it repeated
+    # them; a developer on a Mac runs it themselves. CI's `guest smoke` job
+    # (scripts/guest-smoke.sh) is the thin check that the guest boots and
+    # this path's tooling answers, and it is not this task.
     timeout: 120m
     on_timeout:
       - cmd: '../fs-linux-test-harness/scripts/vm.sh down || ../fs-linux-test-harness/scripts/vm.sh destroy'

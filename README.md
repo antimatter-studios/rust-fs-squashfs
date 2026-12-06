@@ -224,6 +224,11 @@ from source at a pinned version with every codec. One version, one platform,
 the same answers for everyone; on a Mac, where there is no SquashFS at all, the
 whole suite is compiled and run in the guest instead.
 
+CI does not run that in-guest suite (`chore test:vm`): every test it runs
+already runs in CI's own jobs, so a second in-guest run repeated them. Its
+`guest-smoke` job boots the guest and checks that the guest tooling answers,
+and a developer on a Mac runs the whole suite in the guest themselves.
+
 The oracle tests build a fixture tree with `mksquashfs -comp
 {gzip,xz,lz4,zstd,lzo,lzma}` and read every path back through the driver,
 asserting exact bytes. **None of them skip**: a tool or fixture that cannot be

@@ -15,10 +15,14 @@ name: CI
 #                arm64 runners have no /dev/kvm, so no VM can start: this
 #                runs the VM-free tiers there, which is more than the old
 #                workflow ran on arm64 at all.
-#   (weekly)     `chore test:vm`, the whole suite COMPILED AND RUN INSIDE
-#                the guest, is the path a macOS developer takes. It runs
-#                weekly in guest-suite.yml, not here: it runs no test the
-#                jobs above do not.
+#   guest-smoke  the harness guest boots and this repository's guest tooling
+#                answers: its tools are installed, the share is writable, a
+#                loop device can be allocated and a command's exit status
+#                comes back. The whole suite is NOT compiled and run in the
+#                guest any more (`chore test:vm`): every test it ran already
+#                runs in the jobs above, so a second in-guest run repeated
+#                them. A developer on a Mac runs it themselves, and this one
+#                job is what notices the in-guest path itself rotting.
 #   cli          `chore cli:install` then `chore test:cli`: the command-line
 #                tools built in release mode, staged under every name first
 #                on PATH, and tested AS INSTALLED -- `rust-fs-squashfs
@@ -37,7 +41,7 @@ name: CI
 #
 # TWO PROFILES (#172). scripts/ci-plan.sh plans one from the event. A pull
 # request, every layer of a stack, runs QUICK: unit, lint, the shell tests
-# and semver; test, test-arm64 and cli are skipped. The merge
+# and semver; test, test-arm64, cli and guest-smoke are skipped. The merge
 # queue, a push to main, a manual dispatch and any event the planner does not
 # know run FULL: every job above. tests/scripts/ci-plan.sh holds the table.
 
@@ -78,7 +82,7 @@ env:
   # job and rejects failures, cancellations and skips not allowed by the plan.
   # A gate job carries its job's `if:`, so it is skipped exactly when its job
   # is; ci-ok-gate only picks ci-ok's runner and is not judged by the aggregate.
-  CI_GATE_NON_GATING: "test test-arm64 cli test-gate test-arm64-gate cli-gate ci-ok-gate"
+  CI_GATE_NON_GATING: "test test-arm64 cli guest-smoke test-gate test-arm64-gate cli-gate guest-smoke-gate ci-ok-gate"
 
 jobs:
   # Does this change need the full pipeline? rust-fs-core's
@@ -86,8 +90,9 @@ jobs:
   # every one is documentation. The change is the pull request's diff, the
   # merge queue group's (its base_sha to its head_sha: what the queue is about
   # to land), or a push to main's (before to after); a tag or a push it cannot
-  # diff runs everything. The x86_64 and aarch64 suites and the suite in the
-  # harness VM run only when the answer is true, and ci-ok accepts their skip
+  # diff runs everything. The x86_64 and aarch64 suites, the installed
+  # tools and the guest smoke run only when the answer is true, and ci-ok
+  # accepts their skip
   # when, and only when, it is false.
   changes-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -387,6 +392,57 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
 
+  guest-smoke-gate:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64-kvm
+
+  guest-smoke:
+    name: guest smoke (the guest boots and the guest tooling answers)
+    needs: [changes, guest-smoke-gate]
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
+    runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install chore
+        run: scripts/ci-install-chore.sh
+      - name: chore siblings
+        run: chore siblings
+      - name: Upstream virtiofsd 1.14.0
+        # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
+        # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
+        # match LINUX_HARNESS_REF in chores.yml.
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.11.1
+      - name: KVM, QEMU and Vagrant
+        id: vm-host
+        run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      - name: Cache the Vagrant box
+        uses: actions/cache@v4
+        with:
+          path: ~/.vagrant.d/boxes
+          key: ${{ steps.vm-host.outputs.box-cache-key }}
+      # THE WHOLE SUITE IS NOT RUN IN THE GUEST HERE. It runs in its own
+      # jobs above, and `chore test:vm` would repeat every test they run.
+      # This is the thin check that the path itself still works.
+      - name: The guest boots, and its tooling answers
+        run: scripts/guest-smoke.sh
+      - name: Keep the tier logs
+        # The smoke writes its detail to tmp/logs/guest-smoke.log and
+        # prints a verdict, like every other tier.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier-logs-guest-smoke
+          path: tmp/logs/*.log
+          if-no-files-found: error
+
   cli-gate:
     needs: changes
     if: needs.changes.outputs.profile == 'full'
@@ -519,7 +575,7 @@ jobs:
         run: chore check:semver
 
   ci-ok-gate:
-    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-gate, cli, semver-gate, semver]
+    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -532,7 +588,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-gate, cli, semver-gate, semver, ci-ok-gate]
+    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
