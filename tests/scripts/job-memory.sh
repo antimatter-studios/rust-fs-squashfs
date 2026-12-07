@@ -6,8 +6,10 @@
 #
 # The second half holds ci.yml to the pair: a job that does work starts the
 # sampler after its checkout and ends with the report under `if: always()`, so
-# a job that failed still says what it held. The gate jobs only pick a runner
-# and `ci-ok` only judges the others, so neither measures anything.
+# a job that failed still says what it held. The gate jobs only pick a runner,
+# `ci-ok` only judges the others, and a job that CALLS rust-fs-core's shared
+# driver workflow has no steps of its own -- the called file would have to
+# carry the sampler, and it does not. So none of those measures anything.
 #
 # Both halves are proven to refuse before they are trusted: the arithmetic is
 # asked for a peak over a limit it was given, and the workflow check is given a
@@ -165,14 +167,15 @@ def key(step, want):
     return ""
 
 # The jobs that measure nothing: a *-gate job only picks a runner
-# (`runner-gate pick`) and ci-ok only judges the others, so neither has work
-# of its own to sample.
-def light(name):
-    return name == "ci-ok" or name.endswith("-gate")
+# (`runner-gate pick`), ci-ok only judges the others, and a job that calls
+# the shared driver workflow has no step here for the sampler to be held to.
+def light(name, block):
+    return (name == "ci-ok" or name.endswith("-gate")
+            or any("driver-job.yml@" in line for line in block))
 
 bad, heavy = [], 0
 for name, block in jobs:
-    if light(name):
+    if light(name, block):
         continue
     heavy += 1
     found = steps(block)

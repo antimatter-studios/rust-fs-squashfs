@@ -24,14 +24,18 @@
 //!
 //! Every CI job runs chore tasks, so a green local `chore test` is the
 //! same evidence as a green CI run. The debug run is therefore not
-//! spelled in `ci.yml` at all: the `unit` job runs `chore test:unit`,
-//! and it is `chores.yml`'s `test:unit` task that carries
+//! spelled in `ci.yml` at all: the `unit` job calls rust-fs-core's shared
+//! `driver-job.yml` and names `test:unit` in the call's `tiers:`, and it is
+//! `chores.yml`'s `test:unit` task that carries
 //! `EXPECT_OVERFLOW_CHECKS=1` and the `cargo test` (through
 //! `scripts/test.sh`, which runs `cargo test --features cli "$@"`). The guard FOLLOWS
 //! THAT INDIRECTION rather than accepting the task's name: a `chore
 //! <task>` line in a gating step is resolved in `chores.yml`, through any
 //! `task:` items, and the commands found there are held to the same rules
-//! as a command written in the step. See [`chore_checking_debug_runs`]
+//! as a command written in the step. A job that calls the shared workflow
+//! has no step to read, so its call's `tiers:` are resolved the same way;
+//! one call is one job, and its tiers are the commands whose results gate.
+//! See [`chore_checking_debug_runs`]
 //! for the ways a task stops gating (chore may skip it as up to date, or
 //! discard its failure).
 //!
@@ -385,6 +389,67 @@ struct Job {
     steps: Vec<Step>,
 }
 
+/// A reusable-workflow call, as far as this guard reads one.
+#[derive(Debug)]
+struct Call {
+    /// The `uses:` value, so a test can hold the workflow and its ref.
+    workflow: String,
+    /// The `job:` input: which of the shared workflow's jobs to run.
+    job: String,
+    /// The `runner:` input: the caller's gate must supply it.
+    runner: String,
+    /// The caller's chore tasks, in order. A call with no `tiers:` takes the
+    /// shared workflow's own default for that job, which is in
+    /// [`default_tiers`]; the `test` shapes have none and refuse an empty
+    /// list, so they resolve to no commands rather than to a guess.
+    tiers: Vec<String>,
+}
+
+/// The tier names `driver-job.yml` runs when a call names none, by the
+/// `job:` it selects. Empty where the workflow refuses an empty list.
+fn default_tiers(job: &str) -> Vec<String> {
+    let tiers: &[&str] = match job {
+        "unit" => &["test:unit"],
+        "lint" => &["lint"],
+        "fixtures" => &["fixtures"],
+        "guest-smoke" => &["guest-smoke"],
+        "cli" => &["cli:install", "test:cli"],
+        _ => &[],
+    };
+    tiers.iter().map(|tier| (*tier).to_string()).collect()
+}
+
+/// The shared workflow a job calls, or `None` when it runs its own steps.
+///
+/// Recognised by the path and nothing else: a `uses:` of some other
+/// reusable workflow is not this pilot, and a guard that followed it would
+/// be asserting the shape of a file it does not read.
+fn call_of(job: &Yaml) -> Option<Call> {
+    let uses = field(job, "uses").and_then(Yaml::as_str)?;
+    if !uses.contains("/.github/workflows/driver-job.yml@") {
+        return None;
+    }
+    let with = field(job, "with");
+    let input = |name: &str| {
+        with.and_then(|with| field(with, name))
+            .and_then(Yaml::as_str)
+            .unwrap_or_default()
+    };
+    let selected = input("job").to_string();
+    let named = input("tiers");
+    let tiers = if named.trim().is_empty() {
+        default_tiers(&selected)
+    } else {
+        named.split_whitespace().map(str::to_string).collect()
+    };
+    Some(Call {
+        workflow: uses.to_string(),
+        job: selected,
+        runner: input("runner").to_string(),
+        tiers,
+    })
+}
+
 #[derive(Debug)]
 struct Workflow {
     /// The trigger NAMES, parsed. Not the `on:` block's text: a
@@ -485,7 +550,7 @@ fn parse_workflow_for_event(text: &str, event: &str) -> Workflow {
                 aggregate_gates = field(body, "if").and_then(Yaml::as_str) == Some("always()")
                     && field(body, "continue-on-error").is_none();
             }
-            let steps = field(body, "steps")
+            let mut steps: Vec<Step> = field(body, "steps")
                 .and_then(Yaml::as_sequence)
                 .into_iter()
                 .flatten()
@@ -504,6 +569,23 @@ fn parse_workflow_for_event(text: &str, event: &str) -> Workflow {
                         .to_string(),
                 })
                 .collect();
+            let call = call_of(body);
+            // A CALL'S TIERS ARE ITS COMMANDS. The called workflow has no
+            // step in this file for the guard to read, and the `tiers:` the
+            // call names are exactly the chore tasks whose results decide
+            // the job, so they are walked as if the job had written
+            // `chore <tier>` for each. Without this, moving a job to the
+            // shared workflow would quietly drop it out of every guard that
+            // follows a step into chores.yml -- including the overflow
+            // handshake.
+            if let Some(call) = &call {
+                for tier in &call.tiers {
+                    steps.push(Step {
+                        keys: Vec::new(),
+                        run: format!("chore {tier}"),
+                    });
+                }
+            }
             jobs.push(Job {
                 name: name.as_str().unwrap_or_default().to_string(),
                 keys: gating_keys_of(body, event),
@@ -1094,6 +1176,25 @@ fn assert_unconditional(job: &Yaml, name: &str, workflow: &str) {
     assert_steps_unconditional(job, name, workflow);
 }
 
+/// A job that CALLS the shared workflow has no steps of its own, so the
+/// step rule cannot be asked of it. What still applies is that the call is
+/// not conditional and its failure is not discarded: a call that may not
+/// run, or whose result nothing reads, gates nothing however sound the
+/// workflow it names. The draft guard is stripped by [`read_or_panic`]
+/// before this runs, which is what leaves the call unconditional on every
+/// event but a draft pull request.
+fn assert_call_unconditional(job: &Yaml, name: &str, workflow: &str) {
+    assert!(
+        !carries_a_non_gating_key(&keys_of(job)),
+        "{workflow} jobs.{name} must not be conditional or allowed to fail"
+    );
+    assert!(
+        field(job, "steps").is_none() && field(job, "runs-on").is_none(),
+        "{workflow} jobs.{name} calls a shared workflow, so it must carry neither \
+         `steps:` nor `runs-on:` of its own"
+    );
+}
+
 /// The architecture and guest jobs are mandatory for full code runs,
 /// and absent from quick PR runs. Check both sides of that distinction.
 fn assert_full_profile_job(job: &Yaml, name: &str, workflow: &str) {
@@ -1432,12 +1533,46 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
          read them"
     );
 
-    // jobs.unit
+    // jobs.unit -- ONE CALL to rust-fs-core's shared driver workflow. The
+    // job has no steps of its own; what it runs is the `tiers:` it names,
+    // resolved in chores.yml like a step's `chore <task>` would be. The
+    // guards above (the overflow handshake) and below (the aggregate) read
+    // the call, not a copy of the job.
     let unit = job(&document, "unit", &path);
-    assert_unconditional(unit, "unit", "ci.yml");
+    assert_call_unconditional(unit, "unit", "ci.yml");
+    let call = call_of(unit).expect("jobs.unit must call the shared driver workflow");
+    assert_eq!(
+        call.job, "unit",
+        "jobs.unit must select the shared workflow's `unit` job"
+    );
+    assert_eq!(
+        call.runner, "${{ needs.unit-gate.outputs.runner }}",
+        "jobs.unit must take its runner from unit-gate: the gate stays here, \
+         because ci-ok has to see its result"
+    );
+    assert_gate_picks(&document, "unit-gate", "linux-x64");
+    let (shared, reference) = call
+        .workflow
+        .rsplit_once('@')
+        .unwrap_or_else(|| panic!("jobs.unit's `uses:` names no ref: {}", call.workflow));
+    assert_eq!(
+        shared, "antimatter-studios/rust-fs-core/.github/workflows/driver-job.yml",
+        "jobs.unit must call the one shared driver workflow"
+    );
     assert!(
-        runs_chore(steps_of(unit, "unit"), "test:unit"),
-        "jobs.unit must run `chore test:unit`"
+        reference == "latest"
+            || as_version(reference).is_some()
+            || (reference.len() == 40 && reference.bytes().all(|b| b.is_ascii_hexdigit())),
+        "jobs.unit calls the shared workflow at {reference:?}. Name `latest`, a release \
+         tag or a commit: a branch would change what CI runs without a commit in this \
+         repository recording it, and rust-fs-core's own guard shows the commit form."
+    );
+    assert_eq!(
+        call.tiers,
+        ["test:unit", "lint", "test:scripts"],
+        "jobs.unit must run exactly the three tiers it ran before the call: the debug \
+         suite (whose EXPECT_OVERFLOW_CHECKS handshake holds the overflow gate), \
+         `chore lint` (fmt, clippy and core's ci-gate) and the shell tests"
     );
 
     // jobs.ci-ok
@@ -2501,10 +2636,10 @@ tasks:
 
     /// THE GUARD BITES ON THE REAL FILES, mutated in memory.
     ///
-    /// Note what it takes: dropping the `unit` job's `chore test:unit` is
-    /// NOT enough on its own, because the `test` job's `chore test` runs
-    /// `task: test:unit` as well -- in debug, with the handshake -- so the
-    /// full gate still sees an overflow, on both architectures. Only both
+    /// Note what it takes: dropping `test:unit` from the `unit` job's call
+    /// tiers is NOT enough on its own, because the `test` job's `chore test`
+    /// runs `task: test:unit` as well -- in debug, with the handshake -- so
+    /// the full gate still sees an overflow, on both architectures. Only both
     /// gone, or the handshake gone from the task, or the task made
     /// skippable, leaves nothing.
     #[test]
@@ -2519,11 +2654,26 @@ tasks:
             };
             assert!(!gating(&workflow, &chores).is_empty(), "control");
 
-            let no_unit_step = workflow.replace("run: chore test:unit\n", "run: 'true'\n");
-            assert_ne!(no_unit_step, workflow, "the mutation must actually apply");
+            let no_call_tier = workflow.replace(
+                "tiers: test:unit lint test:scripts",
+                "tiers: lint test:scripts",
+            );
+            assert_ne!(
+                no_call_tier, workflow,
+                "the mutation must actually apply: jobs.unit names its tiers in the call"
+            );
+            // test-arm64 also runs `chore test:unit`, and the mutation is
+            // "the unit job's step is gone from every job" -- which is what
+            // the original, single `run: chore test:unit` replacement did.
+            let no_unit_step = no_call_tier.replace("run: chore test:unit\n", "run: 'true'\n");
+            assert_ne!(
+                no_unit_step, no_call_tier,
+                "test-arm64's `chore test:unit` must be removed too, or a second copy \
+                 reaches the run and the case proves nothing"
+            );
             assert!(
                 super::gating_checking_debug_runs_via_chore(&no_unit_step, &chores).is_empty(),
-                "the quick PR has no debug run once its unit steps are removed"
+                "the quick PR has no debug run once the unit call names no test:unit"
             );
             let via_chore_test = gating(&no_unit_step, &chores);
             // NON-EMPTY FIRST. `all` over an empty list is true, so this
@@ -2567,6 +2717,91 @@ tasks:
                 "a test:unit chore may skip as up to date gates nothing"
             );
         }
+    }
+}
+
+/// The call's `tiers:` are the job's commands, followed like a step's
+/// `chore <task>`.
+///
+/// A reusable-workflow call has no step in the caller for the guards to
+/// read, so a guard that only walked steps would see a `unit` job that runs
+/// nothing -- and would report no overflow handshake, or no kernel tier,
+/// for a job that in fact runs both. This proves the call is followed, that
+/// an unnamed `tiers:` takes the shared workflow's default where it has
+/// one, and that a call that names no tiers where the workflow has no
+/// default resolves to no commands rather than to a guess.
+mod shared_workflow_call {
+    use super::gating_checking_debug_runs_via_chore as gating;
+
+    const CHORES: &str = "\
+tasks:
+  test:unit:
+    cmds:
+      - 'EXPECT_OVERFLOW_CHECKS=1 cargo test --locked --lib'
+  lint:
+    cmds:
+      - cargo fmt --check
+";
+
+    fn call(job: &str, tiers: &str) -> String {
+        let tiers = if tiers.is_empty() {
+            String::new()
+        } else {
+            format!("      tiers: {tiers}\n")
+        };
+        format!(
+            "\
+on: [pull_request]
+jobs:
+  unit:
+    uses: antimatter-studios/rust-fs-core/.github/workflows/driver-job.yml@0123456789abcdef0123456789abcdef01234567
+    with:
+      job: {job}
+      runner: r
+{tiers}"
+        )
+    }
+
+    #[test]
+    fn a_calls_named_tiers_are_the_jobs_commands() {
+        assert_eq!(
+            gating(&call("unit", "test:unit lint"), CHORES).len(),
+            1,
+            "the `test:unit` the call names is the debug run, followed into chores.yml"
+        );
+        assert!(
+            gating(&call("unit", "lint"), CHORES).is_empty(),
+            "a call that names only `lint` runs no debug suite, however the workflow \
+             it calls is shaped"
+        );
+    }
+
+    #[test]
+    fn a_call_naming_no_tiers_takes_the_jobs_default() {
+        assert_eq!(
+            gating(&call("unit", ""), CHORES).len(),
+            1,
+            "the shared workflow's `unit` default is `test:unit`, so a short call \
+             still tends the handshake"
+        );
+        assert!(
+            gating(&call("oracle", ""), CHORES).is_empty(),
+            "the `test` shapes have no default and refuse an empty list, so a call \
+             that names none resolves to no commands: the guard must not invent one"
+        );
+    }
+
+    #[test]
+    fn another_reusable_workflow_is_not_a_call() {
+        let workflow = call("unit", "test:unit").replace(
+            "antimatter-studios/rust-fs-core/.github/workflows/driver-job.yml",
+            "someone/else/.github/workflows/other.yml",
+        );
+        assert!(
+            gating(&workflow, CHORES).is_empty(),
+            "a `uses:` of another reusable workflow is not this pilot, and reading its \
+             `with:` as tiers would assert the shape of a file this guard does not read"
+        );
     }
 }
 
