@@ -28,6 +28,7 @@ on:
     - cron: "0 3 * * *"
 
 env:
+  CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   # The sibling this crate is built against, as a declaration rather than
@@ -61,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
 
       # The fuzz crate takes rust-fs-core from crates.io at the same
       # exact version as the parent crate; the sibling checkout supplies
