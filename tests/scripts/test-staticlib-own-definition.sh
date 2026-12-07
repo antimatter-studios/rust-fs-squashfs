@@ -3,7 +3,7 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-command -v chore >/dev/null 2>&1 || { echo "FAIL  chore is not on PATH (scripts/ci-install-chore.sh)" >&2; exit 1; }
+command -v chore >/dev/null 2>&1 || { echo "FAIL  chore is not on PATH (the install-chore action)" >&2; exit 1; }
 
 work="$(mktemp -d "$REPO/tmp/staticlib-definition.XXXXXX")" || exit 1
 trap 'rm -rf "$work"' EXIT
