@@ -119,7 +119,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -191,7 +191,7 @@ jobs:
         # The newest release, checksum-verified by core's action: the
         # siblings, the tools and the tests all come through it. chores.yml
         # holds chore_min_version as the floor, not a pin.
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         # rust-fs-core (the shared scripts) and fs-linux-test-harness, at
@@ -269,7 +269,7 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -353,7 +353,7 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -413,7 +413,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -467,7 +467,7 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -555,7 +555,7 @@ jobs:
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         # rust-fs-core, for the shared semver-check script.
