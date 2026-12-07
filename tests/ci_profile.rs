@@ -1153,6 +1153,13 @@ fn assert_steps_unconditional(job: &Yaml, name: &str, workflow: &str) {
         // step it says an upload that failed does not matter, which is a
         // different claim and not one this workflow makes.
         let commands = !run_of(step).is_empty();
+        // THE MEMORY REPORT IS THE ONE OTHER COMMAND THAT MUST RUN WHEN THE
+        // OTHERS DID NOT (#855). It is not a test command and it gates
+        // nothing: it reads the job's own peak after the tier it follows,
+        // and a failed job is the reading worth having, which is why it
+        // carries `if: always()`. The rest of the `run:` steps keep the
+        // rule unchanged.
+        let memory_report = run_of(step).contains("scripts/job-memory.sh report");
         let offending: Vec<&str> = keys
             .iter()
             .map(String::as_str)
@@ -1162,6 +1169,7 @@ fn assert_steps_unconditional(job: &Yaml, name: &str, workflow: &str) {
                 // decides where the step runs, never whether the gate holds.
                 "if" => {
                     commands
+                        && !memory_report
                         && field(step, "if").and_then(Yaml::as_str)
                             != Some("runner.environment == 'self-hosted'")
                 }
