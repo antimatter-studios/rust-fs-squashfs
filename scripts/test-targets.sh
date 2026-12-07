@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# test-targets.sh unit|images|oracle|kernel|all — print the `cargo test`
+# test-targets.sh unit|images|oracle|kernel|all|rest — print the `cargo test`
 # target and libtest arguments for one tier of the suite.
 #
 #   unit    the library, the binaries, and every tests/*.rs that reaches
@@ -12,9 +12,12 @@
 #   kernel  every tests/*.rs that mounts one of our images with the real
 #           kernel (in the VM)
 #   all     every test the four tiers above cover, in one selection:
-#           what `chore test:native` runs once as the whole suite, and
 #           what the in-guest suite runs. NOT a bare `cargo test`, so a
 #           tier deliberately left out of `all` stays out of both.
+#   rest    the unit selection in the test-opt profile: `chore test:native`
+#           runs the images, oracle and kernel tiers in that profile first,
+#           so the release pass runs only what they did not, and running
+#           them a second time would prove nothing new.
 #
 # DERIVED FROM THE TESTS THEMSELVES, not from a list someone has to keep
 # in step. A test names a fixture through `test-disks` or one of
@@ -60,8 +63,8 @@ VM="$TOOL|$KERNEL"
 
 tier="${1:-}"
 case "$tier" in
-    unit|images|oracle|kernel|all) ;;
-    *) echo "usage: test-targets.sh unit|images|oracle|kernel|all" >&2; exit 2 ;;
+    unit|images|oracle|kernel|all|rest) ;;
+    *) echo "usage: test-targets.sh unit|images|oracle|kernel|all|rest" >&2; exit 2 ;;
 esac
 
 filters=()
@@ -75,7 +78,7 @@ for f in "$REPO"/tests/*.rs; do
         exit 1
     fi
     case "$tier" in
-        unit)
+        unit|rest)
             # Keep the library, CLI, support crate, and isolated fuzz
             # tests. Filter out only host-dependent integration modules.
             if grep -qE "$HOST" "$f"; then filters+=(--skip "$name::"); fi
@@ -121,7 +124,7 @@ esac
 CRATES=(-p rust-fs-squashfs -p fs-squashfs-test-support)
 
 case "$tier" in
-    unit) printf '%s\n' "${CRATES[@]}" --lib --bins --test integration --test fuzz_decoders -- --skip needs_host:: "${filters[@]}" ;;
+    unit|rest) printf '%s\n' "${CRATES[@]}" --lib --bins --test integration --test fuzz_decoders -- --skip needs_host:: "${filters[@]}" ;;
     all) printf '%s\n' "${CRATES[@]}" --lib --bins --test integration --test fuzz_decoders ;;
     *) printf '%s\n' --test integration -- "${filters[@]}" ;;
 esac

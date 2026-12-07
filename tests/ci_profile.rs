@@ -1197,7 +1197,9 @@ fn runs_chore(steps: &[Yaml], task: &str) -> bool {
 ///   -- and downloads those images rather than building them, because
 ///   GitHub's arm64 runners have no KVM. So no step of it may start a VM.
 /// - `unit` runs the tier that needs no tool and no fixture, which is
-///   where the overflow handshake lives (the guard above).
+///   where the overflow handshake lives (the guard above), and `chore
+///   lint`: clippy and rust-fs-core's ci-gate need no fixture and no VM,
+///   so it runs here once per run rather than in every job.
 /// - `ci-ok` is the one required check. It runs `if: always()` and must
 ///   need EVERY other job: a job it does not wait on can fail, or be
 ///   skipped, under a green required check. The set is computed from the
@@ -1260,7 +1262,7 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
         needs_of(test)
     );
     let steps = steps_of(test, "test");
-    for task in ["tools", "lint", "test"] {
+    for task in ["tools", "test"] {
         assert!(
             runs_chore(steps, task),
             "jobs.test does not run `chore {task}`"
@@ -1317,7 +1319,9 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
     );
     assert_gate_picks(&document, "test-arm64-gate", "linux-arm64");
     let arm_steps = steps_of(arm, "test-arm64");
-    for task in ["lint", "test:unit", "test:images"] {
+    // NOT `chore lint`: clippy is not architecture-specific only by
+    // accident, and the run it protects is the unit job's, above.
+    for task in ["test:unit", "test:images"] {
         assert!(
             runs_chore(arm_steps, task),
             "jobs.test-arm64 does not run `chore {task}`"
@@ -1522,21 +1526,22 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
         "chores.yml `test:native` must run `{check}` first, so a missing tool fails \
          once, naming the task that provides it; it runs {commands:?}"
     );
-    // THE WHOLE SUITE, AND `all` IS WHAT MAKES IT WHOLE. A bare
-    // `cargo test` would also select the GSI suite, whose ~2 GiB fixture
-    // no machine here can be expected to have, so the selection is
-    // `scripts/test-targets.sh all` -- every target the tiers cover, in
-    // one release run. Any OTHER test-targets.sh selection is a tier
-    // repeated, not the suite, and does not satisfy this.
+    // THE RELEASE PASS RUNS THE REST, AND `rest` IS WHAT MAKES IT THE
+    // REST. The images, oracle and kernel tiers already ran above in
+    // test-opt from the same executable, so `all` ran every one of them
+    // again and proved nothing new. `rest` is the unit selection in that
+    // profile: the one part of the suite whose own tier is the debug
+    // build. A bare `cargo test` would also select the GSI suite, whose
+    // ~2 GiB fixture no machine here can be expected to have.
     assert!(
         commands.iter().any(|c| {
             let as_cargo = c.replace(TEST_WRAPPER, "cargo test");
             as_cargo.contains("cargo test")
                 && as_cargo.contains("--profile test-opt")
-                && as_cargo.contains("test-targets.sh all")
+                && as_cargo.contains("test-targets.sh rest")
         }),
-        "chores.yml `test:native` must run the whole suite in the test-opt profile, \
-         selected with `scripts/test-targets.sh all`; it runs {commands:?}"
+        "chores.yml `test:native` must run the rest in the test-opt profile, \
+         selected with `scripts/test-targets.sh rest`; it runs {commands:?}"
     );
     assert!(
         task("lint").cmds.iter().any(|cmd| matches!(

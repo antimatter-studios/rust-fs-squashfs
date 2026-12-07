@@ -100,8 +100,12 @@ chore_min_version: 0.6.0
 #                                                      tests (run 39061629777),
 #                                                      83 l / 8,989 B fewer
 #     suite     741 l /  38,378 B    850 l / 45,000 B  measured on CI run 44658546908
-#               438 tests                              (x86_64, #241), which passed
-#                                                      every tier; the shared-layer
+#               438 tests                              (x86_64, #241) as the whole
+#                                                      suite; it now runs the rest
+#                                                      only, so this is an upper
+#                                                      bound until the next run
+#                                                      measures it. The whole
+#                                                      suite's numbers, then: the shared-layer
 #                                                      tests (#242) add two files
 #                                                      and four cases, ~16 l;
 #                                                      ~13%. 619 l / 32,480 B on
@@ -158,11 +162,13 @@ chore_min_version: 0.6.0
 #   squashfs-tools they ran as ZERO and the suite reported ok. A budget catches a
 #   tier that got louder; only a count catches one that stopped doing anything.
 #
-#   THE FLOORS RECONCILE, AND THAT IS WORTH CHECKING WHEN ONE MOVES:
-#   101 + 112 + 92 + 2 = 307 against the whole suite's 308, because the four
-#   tiers partition the same tests rather than sampling them. A tier that
-#   shrinks while none of the others grows means a file left the selection
-#   entirely, which is the shape scripts/test-targets.sh cannot see.
+#   THE FLOORS RECONCILE, AND THAT IS WORTH CHECKING WHEN ONE MOVES: the four
+#   tiers partition the same tests rather than sampling them, so `unit` plus
+#   `images` plus `oracle` plus `kernel` is the in-guest suite's count, and a
+#   tier that shrinks while none of the others grows means a file left the
+#   selection entirely, which is the shape scripts/test-targets.sh cannot see.
+#   The release pass (`suite`) runs the unit selection again in test-opt, so
+#   its floor is the unit tier's and is counted in neither sum.
 #
 #   These numbers were re-measured once already. The first set was taken before
 #   five more test files were routed through the guest, which moved them from
@@ -570,21 +576,26 @@ tasks:
         "{{.CHORE_EXE}}" test:native
 
   test:native:
-    desc: 'The suite on this (Linux) host: unit (debug), the oracles, the kernel oracles, everything (release), the scripts'
+    desc: 'The suite on this (Linux) host: unit (debug), the oracles, the kernel oracles, the rest (release), the scripts'
     cmds:
       - task: test:unit
       - scripts/tools.sh --check
       - task: test:images
       - task: test:oracle
       - task: test:kernel
-      - 'targets=$(scripts/test-targets.sh all) && bash ../rust-fs-core/scripts/tier.sh --refuse-ignored "test:native (whole suite, release)" suite 850 45000 -- scripts/test.sh --locked --profile test-opt $targets'
-      # 332 executed on 2026-09-28, for the same reason as unit's.
-      # Raised from 295 with that measurement.
-      # Xattr inspection adds one kernel case to the previous floor.
-      # Bounded export adds two kernel cases; execution remains CI-only.
-      # Import refusal adds five no-fixture cases to the full suite.
-      # Recursive export adds three kernel cases and one unit case (#195).
-      - 'bash ../rust-fs-core/scripts/test-floor.sh suite 335'
+      # THE RELEASE PASS RUNS ONLY THE REST. The images, oracle and kernel
+      # tiers above already ran in test-opt, from the same executable, so
+      # `all` here ran every one of them a second time: 332 executed on
+      # 2026-09-28, of which the three tiers' files were most, and they
+      # proved nothing new. The rest is the unit selection, which its own
+      # tier ran in the debug profile only, so it still runs here in
+      # release.
+      - 'targets=$(scripts/test-targets.sh rest) && bash ../rust-fs-core/scripts/tier.sh --refuse-ignored "test:native (the rest, release)" suite 850 45000 -- scripts/test.sh --locked --profile test-opt $targets'
+      # The rest's floor is the unit tier's, for the same reason as its
+      # selection: the same files, one profile apart. 140 executed on
+      # 2026-11-02 (see test:unit), and every case above it is the unit
+      # tier's too.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh suite 140'
       - task: test:scripts
       # The command-line tools, built and staged from this checkout, then
       # tested as installed. A separate invocation because test:cli reads
