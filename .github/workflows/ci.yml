@@ -51,6 +51,9 @@ on:
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
+  # Callable so the release workflow runs THIS gate rather than keeping a
+  # copy of the test steps: the tag's tree has already passed it on main.
+  workflow_call:
   merge_group:
   push:
     branches: [main]

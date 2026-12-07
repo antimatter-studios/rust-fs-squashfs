@@ -387,7 +387,7 @@ fn release_cli_gaps(yaml: &str, core_ref: &str, toolchain: &str) -> Vec<String> 
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        for need in ["test", "publish"] {
+        for need in ["gate", "publish"] {
             if !needs.iter().any(|n| n == need) {
                 gaps.push(format!("job {name} does not need job {need}"));
             }
@@ -479,9 +479,9 @@ fn the_release_cli_reader_discriminates() {
     let sha = "0123456789abcdef0123456789abcdef01234567";
     let good = format!(
         "permissions:\n  contents: read\n\
-         jobs:\n  test:\n    steps:\n      - run: chore test\n\
-         \x20 publish:\n    needs: test\n    steps:\n      - run: cargo publish\n\
-         \x20 cli:\n    needs: [test, publish]\n\
+         jobs:\n  gate:\n    steps:\n      - run: cargo fmt\n\
+         \x20 publish:\n    needs: gate\n    steps:\n      - run: cargo publish\n\
+         \x20 cli:\n    needs: [gate, publish]\n\
          \x20   permissions:\n      contents: write\n      id-token: write\n      attestations: write\n\
          \x20   uses: {CORE_RELEASE_CLI}{sha} # v0.2.23\n\
          \x20   with:\n      core-ref: v0.2.23\n      toolchain: 1.95.0\n"
@@ -497,12 +497,12 @@ fn the_release_cli_reader_discriminates() {
     };
     expect(good.replace(sha, "v0.2.23"), "pin a full commit SHA");
     expect(
-        good.replace("needs: [test, publish]", "needs: [test]"),
+        good.replace("needs: [gate, publish]", "needs: [gate]"),
         "does not need job publish",
     );
     expect(
-        good.replace("needs: [test, publish]", "needs: publish"),
-        "does not need job test",
+        good.replace("needs: [gate, publish]", "needs: publish"),
+        "does not need job gate",
     );
     for grant in GRANTS {
         expect(
@@ -527,8 +527,8 @@ fn the_release_cli_reader_discriminates() {
     );
     expect(
         good.replace(
-            "      - run: chore test\n",
-            "      - run: scripts/package-cli.sh 1.0.0 x\n",
+            "      - run: cargo fmt\n",
+            "      - run: cargo fmt\n      - run: scripts/package-cli.sh 1.0.0 x\n",
         ),
         "packages or attests the tarballs itself",
     );

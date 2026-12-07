@@ -1577,64 +1577,43 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
     );
 }
 
-/// THE SHIPPING GATE runs the same chore tasks as the pull-request gate,
-/// in one job: `ubuntu-latest` is x86_64 with KVM, so it builds the
-/// fixtures itself through the harness VM -- `ci-setup-linux.sh`, then
-/// `chore fixtures` -- and then runs `chore test`, unconditionally.
+/// THE SHIPPING GATE IS THE BRANCH GATE, as one definition.
+///
+/// It used to be a copy of the test steps -- the harness host setup,
+/// `chore tools`, `chore lint`, `chore test` -- in a workflow that runs
+/// after the version is committed to. A copy of a gate drifts from the
+/// gate, and the tag's tree has already passed `ci.yml` on main, so a tag
+/// re-tests by calling that workflow and not by repeating its steps.
 ///
 /// None of the scripts the harness replaced may come back: the native
 /// sudo generator, the in-repo VM builder and e2fsck runner, and the
-/// in-repo VM wrapper are deleted, and a step naming one fails on a tag,
-/// after the version is committed to. And nothing ships -- neither the
-/// packaged binary nor the crates.io upload -- unless `test` passed.
+/// in-repo VM wrapper are deleted, and a step naming one fails on a tag.
+/// And nothing ships -- neither the packaged binary nor the crates.io
+/// upload -- unless the gate passed.
 #[test]
-fn the_release_gate_builds_fixtures_in_the_harness_vm_and_runs_chore_test() {
+fn the_release_gate_is_the_branch_gate() {
     let path = workflow_path("release.yml");
     let text = read_or_panic(&path);
     let document = load_document(&text, &path);
-    let test = job(&document, "test", &path);
-    assert_unconditional(test, "test", "release.yml");
-    let steps = steps_of(test, "test");
-
-    let setup = steps
-        .iter()
-        .position(|step| run_of(step).contains("ci-setup-linux.sh"))
-        .unwrap_or_else(|| {
-            panic!("release jobs.test must set the VM host up with the harness's ci-setup-linux.sh")
-        });
-    // The VM must be ready before the suite asks for it. There is no
-    // `chore fixtures` here to order against — see the note in the PR-gate
-    // test above — so the thing that needs the host set up is `chore test`
-    // itself, whose oracle and kernel tiers run inside the guest.
-    let build = steps
-        .iter()
-        .position(|step| chore_invocations(run_of(step)).iter().any(|t| t == "test"))
-        .unwrap_or_else(|| panic!("release jobs.test must run `chore test`"));
-    assert!(
-        setup < build,
-        "release jobs.test must set up the VM host before `chore test` needs it: the \
-         oracle and kernel tiers run inside the guest"
-    );
-    assert!(
-        runs_chore(steps, "test"),
-        "release jobs.test must run `chore test`"
-    );
-
     let jobs = field(&document, "jobs")
         .and_then(Yaml::as_mapping)
         .unwrap_or_else(|| panic!("{} has no jobs", path.display()));
+    let mut calls = Vec::new();
     for (name, body) in jobs.iter() {
+        let name = name.as_str().unwrap_or("?");
+        if field(body, "uses").and_then(Yaml::as_str) == Some("./.github/workflows/ci.yml") {
+            calls.push(name.to_owned());
+        }
         for step in field(body, "steps")
             .and_then(Yaml::as_sequence)
             .into_iter()
             .flatten()
         {
             let run = run_of(step);
-            // None of what the harness replaced may come back: the
-            // 60-line squashfs-tools source build that stood in this
-            // workflow and in ci.yml, and the `--ignored` opt-in that
-            // was how the oracles were selected before they became a
-            // tier of their own.
+            assert!(
+                !run.contains("chore test") && !run.contains("chore lint"),
+                "release.yml jobs.{name} repeats the gate the call to ci.yml already runs: {run:?}"
+            );
             for deleted in [
                 "squashfs-tools-1.9.1",
                 "--enable-fuse",
@@ -1643,23 +1622,22 @@ fn the_release_gate_builds_fixtures_in_the_harness_vm_and_runs_chore_test() {
             ] {
                 assert!(
                     !run.contains(deleted),
-                    "release.yml jobs.{} runs `{deleted}`, which is deleted: {run:?}",
-                    name.as_str().unwrap_or("?")
+                    "release.yml jobs.{name} runs `{deleted}`, which is deleted: {run:?}"
                 );
             }
         }
     }
-
-    // Every shipping job -- the crates.io upload, and the call to core's
-    // release-cli workflow that packages the command-line tarballs and
-    // attaches them to the release -- follows one rule: nothing ships
-    // unless `test` passed.
+    assert_eq!(
+        calls,
+        vec!["gate".to_string()],
+        "release.yml must re-test by calling ./.github/workflows/ci.yml from exactly one job"
+    );
     for shipping in ["publish", "cli"] {
         assert!(
             needs_of(job(&document, shipping, &path))
                 .iter()
-                .any(|n| n == "test"),
-            "release jobs.{shipping} must need jobs.test: nothing ships untested"
+                .any(|n| n == "gate"),
+            "release jobs.{shipping} must need jobs.gate: nothing ships untested"
         );
     }
 }
@@ -1668,11 +1646,11 @@ fn the_release_gate_builds_fixtures_in_the_harness_vm_and_runs_chore_test() {
 ///
 /// A workflow carrying a checking debug run under a name other than
 /// `ci.yml` -- `release.yml`, in this repository's own case -- must not
-/// satisfy the guard. `release.yml` does carry one: its `chore test`
-/// runs `task: test:unit`, handshake and all, unconditionally. That is
-/// exactly the near miss worth pinning, because it does not make
-/// `ci.yml`'s own absence of one acceptable: `release.yml` triggers on a
-/// version tag, too late to gate a merge.
+/// satisfy the guard. A checking debug run there would run `task:
+/// test:unit`, handshake and all, unconditionally. That is exactly the
+/// near miss worth pinning, because it does not make `ci.yml`'s own
+/// absence of one acceptable: `release.yml` triggers on a version tag,
+/// too late to gate a merge.
 #[test]
 fn a_checking_debug_run_that_is_not_in_ci_yml_does_not_satisfy_this_guard() {
     let release_yml_shape = "\
