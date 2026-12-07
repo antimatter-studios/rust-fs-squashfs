@@ -18,95 +18,47 @@ env:
   FS_CORE_REF: v0.5.1
 
 jobs:
-  test-gate:
+  verify-tag-gate:
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
       runner: ${{ steps.pick.outputs.runner }}
     steps:
       - id: pick
-        run: runner-gate pick linux-x64-kvm
+        run: runner-gate pick linux-x64
 
-  test:
-    name: test
-    needs: test-gate
-    runs-on: ${{ needs.test-gate.outputs.runner }}
+  # Cheap and release-specific: a tag that disagrees with Cargo.toml would
+  # publish a version nobody asked for, and a version number taken by
+  # mistake cannot be reclaimed.
+  verify-tag:
+    needs: verify-tag-gate
+    name: verify tag matches Cargo.toml
+    runs-on: ${{ needs.verify-tag-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v5
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
-
-      # rust-fs-core's shared scripts come from a sibling checkout
-      # (../rust-fs-core) at FS_CORE_REF; the crate itself comes from
-      # crates.io at the exact version in Cargo.toml.
-      - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
-        if: runner.os != 'Windows'
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.95.0
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: verify tag matches Cargo.toml version
+      - name: compare tag against the manifest
+        shell: bash
         run: |
+          set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
           crate_ver=$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"(.*)"/\1/')
           if [ "$tag" != "$crate_ver" ]; then
             echo "tag $tag does not match Cargo.toml version $crate_ver" >&2
             exit 1
           fi
+          echo "tag and Cargo.toml agree on $crate_ver"
 
-      # THE RELEASE GATE IS THE SAME GATE, through the same tasks.
-      #
-      # This used to install squashfs-tools on the runner and run `cargo
-      # test --all-targets` and then `-- --ignored`, each with its own
-      # executed-test floor. All three parts are obsolete:
-      #
-      #   * the tools live in the fs-linux-test-harness guest now, built
-      #     from a pinned source with every codec, so installing whatever
-      #     the runner's archive has would validate a release against the
-      #     wrong tool;
-      #   * there are no `#[ignore]`d tests left, so a second `--ignored`
-      #     pass selects nothing — a step that can only ever report zero,
-      #     which is exactly the empty green its own comment warned about;
-      #   * the floors moved into chores.yml, measured per tier, and a
-      #     floor restated here would be a second copy to drift.
-      #
-      # `chore test` is what PR CI runs, so a release is gated on the same
-      # thing rather than on a workflow-shaped imitation of it. Its tiers
-      # carry their own floors, and a tier that executed too little fails
-      # inside the task — which `publish: needs: test` then blocks on.
-      - name: chore siblings
-        run: chore siblings
-      - name: Upstream virtiofsd 1.14.0
-        # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
-        # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
-        # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
-        run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        uses: actions/cache@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
-      - name: chore tools
-        run: chore tools
-      - name: chore lint
-        run: chore lint
-      - name: chore test
-        run: chore test
-      - name: Keep the tier logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tier-logs-release
-          path: tmp/logs/*.log
-          if-no-files-found: error
+  # THE BRANCH GATE, UNMODIFIED. What stood here was a copy of it: the
+  # package install, the chore install, the toolchain, the cache, the VM
+  # host setup, `chore tools`, `chore fixtures`, `chore lint` and the
+  # tiers. On a tag the tree has already passed ci.yml on main, so the
+  # re-test is the one definition and cannot drift from it.
+  gate:
+    name: branch gate
+    needs: verify-tag
+    uses: ./.github/workflows/ci.yml
 
   # THE COMMAND-LINE TOOLS, as a downloadable install prefix, riding the
   # library's release at the same version: one tag, one version, one
@@ -135,7 +87,7 @@ jobs:
   # rust-toolchain.toml's channel; tests/release_attestation.rs fails when
   # either disagrees, or when the call is not pinned by commit SHA.
   cli:
-    needs: [test, publish]
+    needs: [gate, publish]
     permissions:
       contents: write
       id-token: write
@@ -146,7 +98,7 @@ jobs:
       toolchain: 1.95.0
 
   publish-gate:
-    needs: test
+    needs: gate
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -157,7 +109,7 @@ jobs:
 
   publish:
     name: publish to crates.io
-    needs: [test, publish-gate]
+    needs: [gate, publish-gate]
     runs-on: ${{ needs.publish-gate.outputs.runner }}
     environment: release
     # The only job with any write grant, because it is the only one that

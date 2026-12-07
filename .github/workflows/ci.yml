@@ -57,6 +57,10 @@ on:
   # A manual run of the full pipeline on any branch: the full-suite and
   # oracle evidence a pull request's quick profile does not give.
   workflow_dispatch:
+  # Callable so release.yml runs THIS gate rather than a copy of it: on a
+  # tag the tree has already passed here on main, and one definition
+  # cannot drift from itself.
+  workflow_call:
 
 # A newer push to a pull request cancels the run still going on the older one,
 # except while the pull request's title starts "red:". Such a pull request
