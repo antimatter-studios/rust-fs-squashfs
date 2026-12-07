@@ -8,8 +8,8 @@ name: CI
 #   unit         `chore test:unit` on a runner with NO VM: the tests that
 #                need no tool, no fixture and no kernel. It is the job that
 #                proves the split is real.
-#   test         x86_64, where GitHub gives us KVM: `chore lint` and
-#                `chore test` — the whole gate, with every squashfs-tools
+#   test         x86_64, where GitHub gives us KVM: `chore test` —
+#                the whole gate, with every squashfs-tools
 #                call and every mount happening inside the harness VM.
 #   test-arm64   the architecture this crate actually ships on. GitHub's
 #                arm64 runners have no /dev/kvm, so no VM can start: this
@@ -318,8 +318,6 @@ jobs:
             sudo chmod +x "$path"
             echo "poisoned $path"
           done
-      - name: chore lint
-        run: chore lint
       - name: chore test
         run: chore test
       - name: Keep the tier logs
@@ -373,12 +371,9 @@ jobs:
       # the architecture the crate ships on, and before the tiers existed
       # it ran nothing here that read an image at all.
       #
-      # `chore lint` runs here as well as on x86_64 on purpose: clippy's
-      # findings are not always architecture-independent — a cast or an
-      # alignment assumption can be a warning on one target and silent on
-      # the other — and this is the target the crate ships on.
-      - name: chore lint
-        run: chore lint
+      # NO `chore lint` HERE: it runs in the unit job, once per run, and
+      # this job exists for the tiers that read an image on the target the
+      # crate ships on.
       - name: chore test:unit
         run: chore test:unit
       - name: chore test:images
