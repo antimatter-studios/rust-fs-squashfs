@@ -118,6 +118,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on the pods is capped at 4 GiB, which is the budget the report gets.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
@@ -166,6 +171,12 @@ jobs:
           profile="$(bash scripts/ci-plan.sh profile "$EVENT")"
           echo "profile=$profile ($EVENT)"
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   unit-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -185,6 +196,11 @@ jobs:
     runs-on: ${{ needs.unit-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on the pods is capped at 4 GiB, which is the budget the report gets.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
@@ -246,6 +262,12 @@ jobs:
           name: tier-logs-unit
           path: tmp/logs/*.log
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   test-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
@@ -266,6 +288,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on the pods is capped at 4 GiB, which is the budget the report gets.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
@@ -331,6 +358,12 @@ jobs:
           name: tier-logs-x86_64
           path: tmp/logs/*.log
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   test-arm64-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
@@ -350,6 +383,11 @@ jobs:
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on the pods is capped at 4 GiB, which is the budget the report gets.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
@@ -392,6 +430,12 @@ jobs:
           name: tier-logs-aarch64
           path: tmp/logs/*.log
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   guest-smoke-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
@@ -412,6 +456,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on the pods is capped at 4 GiB, which is the budget the report gets.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
@@ -444,6 +493,12 @@ jobs:
           name: tier-logs-guest-smoke
           path: tmp/logs/*.log
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   cli-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.profile == 'full')
@@ -464,6 +519,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on the pods is capped at 4 GiB, which is the budget the report gets.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
@@ -511,6 +571,12 @@ jobs:
           name: tier-logs-cli
           path: tmp/logs/*.log
           if-no-files-found: error
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   # ONE CHECK GATES A MERGE, AND IT STANDS FOR EVERY JOB (#104).
   #
@@ -552,6 +618,11 @@ jobs:
       OUTPUT_BUDGET_FAIL_TAIL: "200"
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB PEAKED AT, from its own cgroup (rust-fs-btrfs#855): the
+      # sampler outlives this step, and the report at the end stops it. A job
+      # on the pods is capped at 4 GiB, which is the budget the report gets.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
@@ -577,6 +648,12 @@ jobs:
       - name: chore check:semver
         shell: bash
         run: chore check:semver
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong. This is the only conditional `run:`
+      # step the gate allows (tests/ci_profile.rs), and it gates nothing.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   ci-ok-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
