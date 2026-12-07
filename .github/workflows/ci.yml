@@ -74,6 +74,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
   CHORE_VERSION: "0.11.0"
   FLTH_RESOURCE_PROFILE: low
@@ -183,7 +184,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         # Pinned (CHORE_VERSION) and checked against the release's
         # checksums: the siblings, the tools and the tests all come
@@ -263,7 +264,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -348,7 +349,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -463,7 +464,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -550,7 +551,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings

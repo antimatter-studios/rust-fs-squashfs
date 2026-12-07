@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
   FLTH_RESOURCE_PROFILE: low
   # scripts/ci-install-chore.sh refuses to run without it; ci.yml pins the same.
@@ -35,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
 
       # rust-fs-core's shared scripts come from a sibling checkout
       # (../rust-fs-core) at FS_CORE_REF; the crate itself comes from
@@ -173,7 +174,7 @@ jobs:
         with:
           persist-credentials: false
       - name: C toolchain for the gated runner
-        run: bash scripts/ci-ensure-build-essential.sh
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
 
       - name: clone rust-fs-core sibling
         shell: bash
