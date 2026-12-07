@@ -168,6 +168,7 @@ jobs:
           echo "profile=$profile" >> "$GITHUB_OUTPUT"
 
   unit-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -178,6 +179,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   unit:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: unit (no tools, no VM)
     needs: [changes, unit-gate]
     runs-on: ${{ needs.unit-gate.outputs.runner }}
@@ -246,8 +248,8 @@ jobs:
           if-no-files-found: error
 
   test-gate:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -257,9 +259,9 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   test:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
     name: test (x86_64, oracles in the VM)
     needs: [changes, test-gate]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.test-gate.outputs.runner }}
     timeout-minutes: 90
     steps:
@@ -331,8 +333,8 @@ jobs:
           if-no-files-found: error
 
   test-arm64-gate:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -342,9 +344,9 @@ jobs:
         run: runner-gate pick linux-arm64
 
   test-arm64:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
     name: test (aarch64, no KVM on this runner)
     needs: [changes, test-arm64-gate]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -392,8 +394,8 @@ jobs:
           if-no-files-found: error
 
   guest-smoke-gate:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -403,9 +405,9 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   guest-smoke:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
     name: guest smoke (the guest boots and the guest tooling answers)
     needs: [changes, guest-smoke-gate]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -444,8 +446,8 @@ jobs:
           if-no-files-found: error
 
   cli-gate:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.profile == 'full')
     needs: changes
-    if: needs.changes.outputs.profile == 'full'
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -455,9 +457,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   cli:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.profile == 'full')
     name: cli (the installed tools, on PATH)
     needs: [changes, cli-gate]
-    if: needs.changes.outputs.profile == 'full'
     runs-on: ${{ needs.cli-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
@@ -577,8 +579,8 @@ jobs:
         run: chore check:semver
 
   ci-ok-gate:
-    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver]
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
+    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -588,8 +590,8 @@ jobs:
         run: runner-gate pick linux-x64
 
   ci-ok:
-    name: ci-ok
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
+    name: ci-ok
     needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:
