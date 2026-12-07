@@ -2949,10 +2949,21 @@ fn every_workflow_that_installs_chore_uses_core_s_action() {
             wrong.push(format!("{name}: no Windows guard on the install step"));
         }
     }
+    // The release no longer installs chore itself: its gate calls ci.yml,
+    // which does, so one definition covers both. A workflow that still runs
+    // an install step is held to the action above.
+    let ci = read_or_panic(&dir.join("ci.yml"));
     assert!(
-        installers >= 2,
-        "expected ci.yml and release.yml to install chore; found {installers} workflows that do"
+        ci.contains("Install chore"),
+        "ci.yml installs chore for every caller, the release included"
     );
+    let release = read_or_panic(&dir.join("release.yml"));
+    assert!(
+        release.contains("uses: ./.github/workflows/ci.yml")
+            || release.contains("Install chore"),
+        "release.yml either installs chore or calls ci.yml, which does"
+    );
+    assert!(installers >= 1, "no workflow installs chore");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
