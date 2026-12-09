@@ -6,8 +6,10 @@
 #
 # The second half holds ci.yml to the pair: a job that does work starts the
 # sampler after its checkout and ends with the report under `if: always()`, so
-# a job that failed still says what it held. The gate jobs only pick a runner
-# and `ci-ok` only judges the others, so neither measures anything.
+# a job that failed still says what it held. The gate jobs only pick a runner,
+# `ci-ok` only judges the others, and a job that CALLS rust-fs-core's shared
+# driver workflow has no steps of its own -- the called file would have to
+# carry the sampler, and it does not. So none of those measures anything.
 #
 # Both halves are proven to refuse before they are trusted: the arithmetic is
 # asked for a peak over a limit it was given, and the workflow check is given a
@@ -165,14 +167,22 @@ def key(step, want):
     return ""
 
 # The jobs that measure nothing: a *-gate job only picks a runner
-# (`runner-gate pick`) and ci-ok only judges the others, so neither has work
-# of its own to sample.
-def light(name):
-    return name == "ci-ok" or name.endswith("-gate")
+# (`runner-gate pick`), ci-ok only judges the others, and a job that calls
+# the shared driver workflow has no step here for the sampler to be held to.
+#
+# THE CALL IS A `uses:` LINE, not any mention of the file: a comment in a
+# job's block that quotes the call, or a step that runs a command naming it,
+# would exempt a job that has steps of its own -- which is the pair this half
+# exists to find.
+CALL = re.compile(r"^\s*uses: \S*/driver-job\.yml@\S+\s*$")
+
+def light(name, block):
+    return (name == "ci-ok" or name.endswith("-gate")
+            or any(CALL.match(line) for line in block))
 
 bad, heavy = [], 0
 for name, block in jobs:
-    if light(name):
+    if light(name, block):
         continue
     heavy += 1
     found = steps(block)
@@ -200,8 +210,10 @@ for name, block in jobs:
         bad.append(f"{name} ({'; '.join(problems)})")
 
 # The scan finds something to check: a workflow that wrapped nothing would
-# otherwise pass by having no work in it.
-if heavy < 6:
+# otherwise pass by having no work in it. FOUR now, not six: `unit`,
+# `guest-smoke` and `semver` call the shared workflow, so `changes`, `test`,
+# `test-arm64` and `cli` are the jobs left here that measure.
+if heavy < 4:
     print(f"only {heavy} jobs do work; the scan finds nothing to check")
     sys.exit(1)
 
@@ -278,6 +290,40 @@ if check "$sandbox/good.yml" >/dev/null; then
     ok "a job that samples after its checkout and reports under always() is accepted"
 else
     fail "a job that carries the pair is accepted"
+fi
+
+# A CALL IS A `uses:` LINE, AND A MENTION OF THE SHARED WORKFLOW IS NOT ONE.
+# A job whose block quotes the call in a comment has steps of its own, so it
+# still carries the pair -- and a scan that exempted any mention of the file
+# would skip it, losing the one job it exists to check. Six jobs carry the
+# pair, so the scan has something to find, and the seventh only quotes it.
+{
+    printf 'on: pull_request\njobs:\n'
+    for n in 1 2 3 4 5 6; do
+        printf '  unit%s:\n    runs-on: ubuntu-latest\n    steps:\n' "$n"
+        printf '%s\n' '      - uses: actions/checkout@v4
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report'
+    done
+    cat <<'EOF'
+  unit-quoted:
+    runs-on: ubuntu-latest
+    steps:
+      # jobs.unit is one call: uses: antimatter-studios/rust-fs-core/.github/workflows/driver-job.yml@latest
+      - uses: actions/checkout@v4
+  ci-ok:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+EOF
+} >"$sandbox/call-quoted.yml"
+if check "$sandbox/call-quoted.yml" >/dev/null; then
+    fail "a job that only QUOTES the shared workflow is accepted"
+else
+    ok "a job that only quotes the shared workflow is refused"
 fi
 
 [ "$fails" -eq 0 ] || { echo "$fails failed" >&2; exit 1; }
