@@ -9,10 +9,11 @@
 //!
 //! [`records::inode_at`]: fs_squashfs::records::inode_at
 
+use crate::common::VolumeWrite;
 use crate::common::{self, dir, file, Node};
 use fs_squashfs::records::inode_at;
 use fs_squashfs::Volume;
-use fs_squashfs_test_support::{guest_kernel_read, ScratchDir};
+use fs_squashfs_test_support::guest_kernel_read;
 use std::collections::BTreeMap;
 
 fn many_files() -> Node {
@@ -33,7 +34,7 @@ fn many_files() -> Node {
 #[test]
 fn the_kernel_fails_exactly_the_paths_whose_inodes_are_lost() {
     let art = common::build_with_mksquashfs("gzip", &many_files());
-    let fs = common::open_image(art.bytes.clone());
+    let fs = art.open();
 
     // Every file: its inode reference and its directory's.
     let mut files: BTreeMap<String, (u64, u64)> = BTreeMap::new();
@@ -51,7 +52,7 @@ fn the_kernel_fails_exactly_the_paths_whose_inodes_are_lost() {
     }
     assert_eq!(files.len(), 1500);
 
-    let intact = Volume::open(common::MemDev::arc(art.bytes.clone())).unwrap();
+    let intact = Volume::open(art.device()).unwrap();
     let walk = intact.inode_table();
     assert!(walk.blocks.len() >= 4, "{} inode blocks", walk.blocks.len());
     let target = &walk.blocks[1];
@@ -59,13 +60,17 @@ fn the_kernel_fails_exactly_the_paths_whose_inodes_are_lost() {
         target.compressed(),
         "the target block must hold a stream to break"
     );
-    let at = target.offset as usize + 2;
-    let mut bytes = art.bytes.clone();
-    for b in &mut bytes[at + 8..at + 40] {
+    let at = target.offset + 2;
+    // The damaged copy sits beside the image, where the kernel in the
+    // guest can mount it.
+    let image = art.copy();
+    let mut stored = image.read(at + 8, 32);
+    for b in &mut stored {
         *b ^= 0x5A;
     }
+    image.write(at + 8, &stored);
 
-    let damaged = Volume::open(common::MemDev::arc(bytes.clone())).unwrap();
+    let damaged = Volume::open(image.read_only()).unwrap();
     let walk = damaged.inode_table();
     let block_size = damaged.superblock().block_size;
     let root_ok = inode_at(&walk, damaged.superblock().root_inode_ref, block_size).is_ok();
@@ -88,16 +93,13 @@ fn the_kernel_fails_exactly_the_paths_whose_inodes_are_lost() {
         ours.len()
     );
 
-    let scratch = ScratchDir::new("records-kernel");
-    let image = scratch.join("damaged.sqfs");
-    std::fs::write(&image, &bytes).unwrap();
     let mut script = String::from("cd \"$MNT\"\nwhile IFS= read -r p; do\n  if stat -c %s \"$p\" > /dev/null 2>&1; then echo \"ok $p\"; else echo \"bad $p\"; fi\ndone <<'PATHS'\n");
     for path in files.keys() {
         script.push_str(path);
         script.push('\n');
     }
     script.push_str("PATHS\n");
-    let out = guest_kernel_read(image.to_str().unwrap(), &script);
+    let out = guest_kernel_read(image.path().to_str().unwrap(), &script);
     assert!(
         out.status.success(),
         "{}",

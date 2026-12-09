@@ -3871,24 +3871,35 @@ fn rust_fs_core_is_an_exact_crates_io_version_with_a_local_patch_kept_out_of_git
             .map(str::trim)
             .filter(|l| l.starts_with("rust-fs-core"))
             .collect();
+        // One line, or two when [dev-dependencies] repeats it to add the
+        // `test-support` feature for the suite. Every line is held to the
+        // same rule, and they name the same version.
+        assert!(
+            !lines.is_empty(),
+            "{manifest}: expected a rust-fs-core dependency line, found none"
+        );
+        let mut specs = Vec::new();
+        for line in &lines {
+            assert!(
+                !line.contains("path") && !line.contains("git"),
+                "{manifest}: rust-fs-core is pinned by path or git ({line}); pin it by version only"
+            );
+            // Bare (`rust-fs-core = "=X.Y.Z"`) or a table that names features
+            // (`rust-fs-core = { version = "=X.Y.Z", features = [...] }`).
+            let spec = quoted_value_after(line, "rust-fs-core")
+                .or_else(|| quoted_value_after(line, "version"))
+                .unwrap_or_default();
+            assert!(
+                spec.starts_with('=') && as_version(&spec[1..]).is_some(),
+                "{manifest}: rust-fs-core is {spec:?}, not an exact `=X.Y.Z`"
+            );
+            specs.push(spec);
+        }
+        specs.dedup();
         assert_eq!(
-            lines.len(),
+            specs.len(),
             1,
-            "{manifest}: expected one rust-fs-core dependency line, found {lines:?}"
-        );
-        let line = lines[0];
-        assert!(
-            !line.contains("path") && !line.contains("git"),
-            "{manifest}: rust-fs-core is pinned by path or git ({line}); pin it by version only"
-        );
-        // Bare (`rust-fs-core = "=X.Y.Z"`) or a table that names features
-        // (`rust-fs-core = { version = "=X.Y.Z", features = [...] }`).
-        let spec = quoted_value_after(line, "rust-fs-core")
-            .or_else(|| quoted_value_after(line, "version"))
-            .unwrap_or_default();
-        assert!(
-            spec.starts_with('=') && as_version(&spec[1..]).is_some(),
-            "{manifest}: rust-fs-core is {spec:?}, not an exact `=X.Y.Z`"
+            "{manifest}: the rust-fs-core lines name different versions: {lines:?}"
         );
     }
     for lock in ["Cargo.lock", "fuzz/Cargo.lock"] {

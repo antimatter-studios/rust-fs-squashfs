@@ -2,13 +2,13 @@
 //! inode is a candidate found all three ways, and the rebuilt tree is the
 //! tree the strict reader lists.
 
-use crate::common::{fixture_bytes, MemDev};
+use crate::common::fixture_device;
 use fs_squashfs::salvage::{ClaimSource, Feature, Parent, Salvage};
 use fs_squashfs::Volume;
 
 #[test]
 fn on_an_intact_image_every_inode_is_found_three_ways_and_the_tree_is_whole() {
-    let volume = Volume::open(MemDev::arc(fixture_bytes())).unwrap();
+    let volume = Volume::open(fixture_device()).unwrap();
     let salvage = Salvage::new(&volume);
     let caps = salvage.capabilities();
     for f in [

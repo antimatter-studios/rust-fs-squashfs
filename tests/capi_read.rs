@@ -18,9 +18,12 @@
 //!       → 4 full 4096-byte blocks (16384) + a 3616-byte tail fragment.
 
 use std::ffi::{c_void, CString};
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::Mutex;
 
 use crate::common::{
-    self, basic_big_bin, basic_fixture_path, embed_at_offset, fixture_bytes, fs_core_handle, MemDev,
+    self, basic_big_bin, basic_fixture_path, embed_at_offset, fixture_device, fixture_len,
+    fs_core_handle,
 };
 use fs_squashfs::capi::*;
 
@@ -326,38 +329,50 @@ fn read_null_args_error_not_crash() {
 // Callback-mount path (fs_squashfs_mount_with_callbacks)
 // ===========================================================================
 
-/// Read callback over a leaked `Vec<u8>` carried as the context pointer.
-/// Returns 0 on success, non-zero on a short/over-range read.
-unsafe extern "C" fn vec_read_cb(
+/// The image a callback mount reads: its open file and its length. The
+/// callback reads the file; nothing of the image is held in memory.
+struct CallbackImage {
+    file: Mutex<std::fs::File>,
+    len: u64,
+}
+
+/// Read callback over a leaked [`CallbackImage`] carried as the context
+/// pointer. Returns 0 on success, non-zero on a short/over-range read.
+unsafe extern "C" fn file_read_cb(
     context: *mut c_void,
     buf: *mut c_void,
     offset: u64,
     length: u64,
 ) -> std::os::raw::c_int {
-    let data = unsafe { &*(context as *const Vec<u8>) };
-    let start = offset as usize;
-    let end = match start.checked_add(length as usize) {
+    let image = unsafe { &*(context as *const CallbackImage) };
+    let end = match offset.checked_add(length) {
         Some(e) => e,
         None => return 1,
     };
-    if end > data.len() {
+    if end > image.len {
         return 1;
     }
     let dst = unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, length as usize) };
-    dst.copy_from_slice(&data[start..end]);
+    let mut file = image.file.lock().unwrap();
+    if file.seek(SeekFrom::Start(offset)).is_err() || file.read_exact(dst).is_err() {
+        return 1;
+    }
     0
 }
 
 #[test]
 fn callback_mount_reads_multiblock_and_fragment() {
-    // Leak the backing bytes so the context pointer stays valid for the
-    // mount's lifetime; freed at process exit (a test, so that's fine).
-    let bytes: &'static Vec<u8> = Box::leak(Box::new(fixture_bytes()));
-    let size = bytes.len() as u64;
+    // Leak the open file so the context pointer stays valid for the
+    // mount's lifetime; closed at process exit (a test, so that's fine).
+    let size = fixture_len();
+    let image: &'static CallbackImage = Box::leak(Box::new(CallbackImage {
+        file: Mutex::new(std::fs::File::open(basic_fixture_path()).expect("open the fixture")),
+        len: size,
+    }));
 
     let cfg = fs_squashfs_blockdev_cfg_t {
-        read: Some(vec_read_cb),
-        context: bytes as *const Vec<u8> as *mut c_void,
+        read: Some(file_read_cb),
+        context: image as *const CallbackImage as *mut c_void,
         size_bytes: size,
         block_size: FIXTURE_BLOCK_SIZE as u32,
     };
@@ -404,7 +419,7 @@ fn callback_mount_rejects_null_cfg() {
 
 #[test]
 fn fs_core_handle_mount_reads_back() {
-    let handle = fs_core_handle(fixture_bytes());
+    let handle = fs_core_handle(&basic_fixture_path());
     let fs = unsafe { fs_squashfs_mount_with_fs_core_device(handle) };
     assert!(!fs.is_null(), "fs_core handle mount returned NULL");
 
@@ -436,14 +451,13 @@ fn fs_core_handle_mount_rejects_null() {
 
 #[test]
 fn fs_core_slice_mount_reads_back() {
-    // Embed the fixture 1 MiB into a zero-padded buffer, then slice the
-    // sub-region back out via the fs_core device and mount it.
-    let img = fixture_bytes();
-    let (padded, off) = embed_at_offset(&img, 1 << 20);
+    // Embed the fixture 1 MiB into a zero-padded volume on disk, then slice
+    // the sub-region back out via the fs_core device and mount it.
+    let (padded, off) = embed_at_offset(&basic_fixture_path(), 1 << 20);
 
-    // Wrap the padded buffer in an fs_core handle, then slice [off, off+len).
-    let handle = fs_core_handle(padded);
-    let sliced = unsafe { fs_core::ffi::fs_core_device_slice_ro(handle, off, img.len() as u64) };
+    // Wrap the padded volume in an fs_core handle, then slice [off, off+len).
+    let handle = fs_core_handle(padded.path());
+    let sliced = unsafe { fs_core::ffi::fs_core_device_slice_ro(handle, off, fixture_len()) };
     assert!(!sliced.is_null(), "slice returned NULL");
 
     let fs = unsafe { fs_squashfs_mount_with_fs_core_device(sliced) };
@@ -461,8 +475,8 @@ fn fs_core_slice_mount_reads_back() {
 }
 
 // ===========================================================================
-// In-process Filesystem read (rlib path) — exercises read_file directly to
-// cover the `MemDev` BlockRead device the FFI callback path also rides on.
+// In-process Filesystem read (rlib path) — exercises read_file directly
+// over a `BlockRead` device, the trait the FFI callback path also rides on.
 // ===========================================================================
 
 #[test]
@@ -484,8 +498,7 @@ fn rlib_read_file_matches_capi() {
 fn rlib_short_read_loop_reassembles() {
     // Drive read_file in tiny 37-byte windows (deliberately unaligned to
     // the 4096 block size) and confirm the reassembly matches the file.
-    let bytes = fixture_bytes();
-    let dev = MemDev::arc(bytes);
+    let dev = fixture_device();
     let fs = fs_squashfs::Filesystem::open(dev).unwrap();
     let inode = fs.lookup_path("/sub/deep/big.bin").unwrap();
 

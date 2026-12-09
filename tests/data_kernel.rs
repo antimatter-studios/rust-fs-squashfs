@@ -9,10 +9,11 @@
 //!
 //! [`data::read_file_block`]: fs_squashfs::data::read_file_block
 
+use crate::common::VolumeWrite;
 use crate::common::{self, dir, file};
 use fs_squashfs::data::{BlockContent, BlockSource};
 use fs_squashfs::Volume;
-use fs_squashfs_test_support::{guest_kernel_read, sha256_hex, ScratchDir};
+use fs_squashfs_test_support::{guest_kernel_read, sha256_hex};
 use std::collections::BTreeMap;
 
 const BS: usize = 4096;
@@ -51,8 +52,8 @@ fn the_kernel_reads_exactly_the_blocks_read_file_block_reads() {
         &tree,
         &["-no-xattrs", "-b", "4096", "-always-use-fragments"],
     );
-    let fs = common::open_image(art.bytes.clone());
-    let volume = Volume::open(common::MemDev::arc(art.bytes.clone())).unwrap();
+    let fs = art.open();
+    let volume = Volume::open(art.device()).unwrap();
 
     let big = fs.lookup_path("/big.bin").unwrap();
     let big_blocks = volume.file_blocks(&big);
@@ -76,13 +77,17 @@ fn the_kernel_reads_exactly_the_blocks_read_file_block_reads() {
         "the fragment block must be compressed"
     );
 
-    let mut bytes = art.bytes.clone();
-    for at in [data_at as usize, frag.start as usize] {
-        for b in &mut bytes[at + 4..at + 20] {
+    // The damaged copy sits beside the image, where the kernel in the
+    // guest can mount it.
+    let image = art.copy();
+    for at in [data_at, frag.start] {
+        let mut stored = image.read(at + 4, 16);
+        for b in &mut stored {
             *b ^= 0x66;
         }
+        image.write(at + 4, &stored);
     }
-    let damaged = Volume::open(common::MemDev::arc(bytes.clone())).unwrap();
+    let damaged = Volume::open(image.read_only()).unwrap();
     let frags = damaged.fragment_table();
 
     let mut ours = BTreeMap::new();
@@ -121,9 +126,6 @@ fn the_kernel_reads_exactly_the_blocks_read_file_block_reads() {
     );
     assert!(missing.len() >= 2);
 
-    let scratch = ScratchDir::new("data-kernel");
-    let image = scratch.join("damaged.sqfs");
-    std::fs::write(&image, &bytes).unwrap();
     let mut script = String::from("cd \"$MNT\"\n");
     for key in ours.keys() {
         let (name, index) = key.split_once(' ').unwrap();
@@ -131,7 +133,7 @@ fn the_kernel_reads_exactly_the_blocks_read_file_block_reads() {
             "if h=$(dd if={name} bs={BS} skip={index} count=1 status=none | sha256sum); then echo \"{key} ${{h%% *}}\"; else echo \"{key} missing\"; fi\n"
         ));
     }
-    let out = guest_kernel_read(image.to_str().unwrap(), &script);
+    let out = guest_kernel_read(image.path().to_str().unwrap(), &script);
     assert!(
         out.status.success(),
         "{}",

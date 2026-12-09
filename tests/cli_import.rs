@@ -3,6 +3,7 @@
 //! of the filesystem parser. These tests need no fixture or external tool.
 
 use crate::cli_support::*;
+use crate::common::assert_images_equal;
 use std::fs::File;
 use std::io::Seek;
 use std::path::{Path, PathBuf};
@@ -11,12 +12,15 @@ use std::time::{Duration, Instant};
 
 const REFUSAL: &str = "{\"error\": \"import: SquashFS is read-only; rebuild the image with mksquashfs instead\", \"code\": 3}\n";
 
-fn image(root: &Path) -> (PathBuf, Vec<u8>) {
+/// The target image, and a copy of it on disk to compare it with after.
+fn image(root: &Path) -> (PathBuf, PathBuf) {
     // Deliberately opaque bytes: the refusal must not inspect the format.
     let bytes = pattern(256 << 10, 17);
     let target = root.join("target.sqfs");
+    let before = root.join("target.before");
     std::fs::write(&target, &bytes).unwrap();
-    (target, bytes)
+    std::fs::write(&before, &bytes).unwrap();
+    (target, before)
 }
 
 fn import(target: &Path, source: &Path) -> Command {
@@ -79,7 +83,7 @@ fn stdin_offset_and_every_image_byte_survive_import_refusal() {
         cmd.args(flags).stdin(input.try_clone().unwrap());
         refused_as(bounded(cmd), flags.contains(&"--text"));
         assert_eq!(input.stream_position().unwrap(), 0, "stdin was consumed");
-        assert_eq!(std::fs::read(&target).unwrap(), before);
+        assert_images_equal(&target, &before);
     }
 }
 
@@ -97,7 +101,7 @@ fn refusal_precedes_source_and_image_validation() {
             refused(bounded(cmd));
         }
     }
-    assert_eq!(std::fs::read(&target).unwrap(), before);
+    assert_images_equal(&target, &before);
     assert_eq!(std::fs::read(&source).unwrap(), b"source bytes");
     assert!(!absent.exists());
 }
@@ -127,7 +131,7 @@ fn a_source_fifo_without_a_writer_is_never_opened() {
     let source = root.join("source.fifo");
     fifo(&source);
     refused(bounded(import(&target, &source)));
-    assert_eq!(std::fs::read(&target).unwrap(), before);
+    assert_images_equal(&target, &before);
 }
 
 #[test]

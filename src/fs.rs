@@ -813,7 +813,9 @@ mod tests {
     }
 
     /// A `Filesystem` over raw bytes. The file-read path touches only the
-    /// superblock and the device, so the lookup tables stay empty.
+    /// superblock and the device, so the lookup tables stay empty. In
+    /// memory on purpose: the bytes are a synthetic block or two, at most
+    /// 64 KiB, never a disk image.
     fn fs_over(bytes: Vec<u8>) -> Filesystem {
         Filesystem {
             dev: Arc::new(MemDev(Mutex::new(bytes))),

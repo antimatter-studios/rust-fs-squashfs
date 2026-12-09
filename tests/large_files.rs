@@ -70,7 +70,7 @@ fn committed_big_bin_read_crossing_block_into_fragment() {
 fn assert_large_file_round_trip(comp: &str, size: usize) {
     let tree = dir(vec![("big.bin", file(&pattern(size)))]);
     let art = build_with_mksquashfs(comp, &tree);
-    let fs = open_image(art.bytes.clone());
+    let fs = art.open();
     let want = pattern(size);
 
     // Full read-back.
@@ -151,7 +151,7 @@ fn mixed_block_and_fragment_files_gzip() {
         .map(|(name, sz)| (*name, file(&pattern(*sz))))
         .collect();
     let art = build_with_mksquashfs("gzip", &dir(entries));
-    let fs = open_image(art.bytes);
+    let fs = art.open();
 
     for (name, sz) in sizes {
         let got = read_whole_file(&fs, &format!("/{name}"));
