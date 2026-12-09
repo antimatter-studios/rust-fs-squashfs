@@ -34,9 +34,11 @@
 # the kernel rather than against this repository's own expectations, and it
 # runs on pull_request, so it gates.
 #
-# Deliberately NOT declared: the `test` job of release.yml. It triggers on a
+# Deliberately NOT declared: the `gate` job of release.yml. It triggers on a
 # `v*.*.*` tag push and never on a pull request, and a required check that
-# cannot report on a PR is a permanent block on every merge.
+# cannot report on a PR is a permanent block on every merge. (`gate` is the
+# call to ci.yml, so on a tag the jobs reported are ci.yml's own, under
+# ci.yml's names -- still not a check a pull request can produce.)
 #
 # Third-party reviewers are excluded before this file is read:
 # github-protect-main.sh filters `select(.app.slug=="github-actions")` on

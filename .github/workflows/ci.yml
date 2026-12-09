@@ -52,11 +52,19 @@ on:
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
   merge_group:
+  # No `tags:` here. A tag reaches this workflow through release.yml's
+  # `gate` job, which calls it (the `workflow_call:` below), so the release
+  # owns that run: a `tags:` trigger would start the same jobs a second time,
+  # on the same commit, under a second run that nothing reads.
   push:
     branches: [main]
   # A manual run of the full pipeline on any branch: the full-suite and
   # oracle evidence a pull request's quick profile does not give.
   workflow_dispatch:
+  # CALLABLE, so release.yml runs THIS gate on the tag's commit instead of
+  # keeping a second copy of the test jobs. A call takes the caller's event --
+  # a tag push -- so the plan is full and every job runs as it does on main.
+  workflow_call:
 
 # A newer push to a pull request cancels the run still going on the older one,
 # except while the pull request's title starts "red:". Such a pull request
