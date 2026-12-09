@@ -80,9 +80,10 @@ X86_DEB_MEMBER=./usr/bin/perl
 X86_FIXTURE=/var/lib/fs-squashfs-fixtures/x86_64-machine-code.bin
 X86_FIXTURE_PIN=perl-base_5.36.0-7+deb12u3_amd64
 
-SQUASHFS_TOOLS_PIN=4.6.1
-SQUASHFS_TOOLS_REPO=https://github.com/plougher/squashfs-tools.git
-SQUASHFS_TOOLS_SRC=/var/lib/fs-squashfs-tools
+# THE REPOSITORY'S OWN PATH IN THE GUEST, where the harness mounts this
+# checkout. The pin is read from it, so there is one declaration of it.
+REPO=/repo
+SQUASHFS_TOOLS_PIN="$(cat "$REPO/scripts/oracle/squashfs-tools.pin")"
 SQUASHFS_TOOLS_PREFIX=/usr/local
 
 # THE CACHE OF WHAT THIS SCRIPT BUILDS, IN THE HARNESS'S SHARE.
@@ -130,7 +131,7 @@ PROVISIONING_CACHE_GENERATION=1
 # BUILD INPUT FOR AN ORACLE, not a dependency of anything this project
 # ships: mksquashfs is spawned as a separate process, and nothing is
 # linked or copied. The project's licence rule draws exactly that line.
-PACKAGES='attr acl util-linux curl gcc libc6-dev pkg-config python3 git make
+PACKAGES='attr acl util-linux curl gcc libc6-dev pkg-config python3
           zlib1g-dev liblzma-dev liblzo2-dev liblz4-dev libzstd-dev'
 
 die() {
@@ -197,13 +198,17 @@ provisioning_box() {
 # byte-identical copy), the harness and the box. The generation is here so
 # a change to the packing alone can ask for a new tarball.
 provisioning_cache_key() {
-    local script harness box
+    local script harness box pin
     script="$(sha256_of_stdin < "${BASH_SOURCE[0]}")" ||
         die "cannot read ${BASH_SOURCE[0]} to key the cache."
     harness="$(provisioning_harness)"
     box="$(provisioning_box)"
-    printf 'generation=%s\nscript %s\nharness %s\nbox %s\n' \
-        "$PROVISIONING_CACHE_GENERATION" "$script" "$harness" "$box" |
+    # THE PIN IS AN INPUT TOO: a bumped pin is a different tool, and the
+    # pin lives in its own file, whose bytes are not the script's.
+    pin="$(sha256_of_stdin < "$REPO/scripts/oracle/squashfs-tools.pin")" ||
+        die "cannot read the squashfs-tools pin to key the cache."
+    printf 'generation=%s\nscript %s\nharness %s\nbox %s\npin %s\n' \
+        "$PROVISIONING_CACHE_GENERATION" "$script" "$harness" "$box" "$pin" |
         sha256_of_stdin
 }
 
@@ -319,8 +324,8 @@ main() {
         exit 1
     }
 
-    # squashfs-tools, at the pinned tag. Idempotent by the stamp, which
-    # holds the tag that was built: a changed pin rebuilds, an unchanged one
+    # squashfs-tools, at the pinned tag. COMPILED IN A CONTAINER, not
+    # here (scripts/oracle/build.sh); the guest only unpacks it, and a
     # costs a `cat` -- and a restored cache carries the same stamp, which is
     # what makes a hit skip the build. The harness runs this script on every
     # boot it joins (its stamp is per boot, and the disk is the box's), so
@@ -329,39 +334,15 @@ main() {
     if provisioning_tools_present /; then
         echo "vm-setup: squashfs-tools $SQUASHFS_TOOLS_PIN is installed; not rebuilt"
     else
-        echo "vm-setup: building squashfs-tools $SQUASHFS_TOOLS_PIN"
-        if [ ! -d "$SQUASHFS_TOOLS_SRC/.git" ]; then
-            rm -rf "$SQUASHFS_TOOLS_SRC"
-            git init --quiet "$SQUASHFS_TOOLS_SRC"
-            git -C "$SQUASHFS_TOOLS_SRC" remote add origin "$SQUASHFS_TOOLS_REPO"
-        fi
-        git -C "$SQUASHFS_TOOLS_SRC" fetch --quiet --depth 1 origin "$SQUASHFS_TOOLS_PIN"
-        git -C "$SQUASHFS_TOOLS_SRC" checkout --quiet FETCH_HEAD
-
-        # EVERY CODEC ASKED FOR EXPLICITLY. Each is compiled in only when its
-        # *_SUPPORT flag is set, and a missing one is not an error -- the tool
-        # simply refuses that `-comp` later, which would make the oracle test
-        # for it compare this crate against nothing. The build is checked
-        # below rather than trusted.
-        #
-        # `make install` is not used: its target and variable names have moved
-        # between releases, and installing three known binaries by hand cannot
-        # silently install nothing.
-        make -C "$SQUASHFS_TOOLS_SRC/squashfs-tools" -j"$(nproc)" \
-            GZIP_SUPPORT=1 \
-            XZ_SUPPORT=1 \
-            LZO_SUPPORT=1 \
-            LZ4_SUPPORT=1 \
-            ZSTD_SUPPORT=1 \
-            LZMA_XZ_SUPPORT=1 \
-            XATTR_SUPPORT=1 \
-            >/dev/null
-        install -d "$SQUASHFS_TOOLS_PREFIX/bin" "$SQUASHFS_TOOLS_PREFIX/lib"
-        for tool in mksquashfs unsquashfs sqfstar; do
-            install -m 0755 "$SQUASHFS_TOOLS_SRC/squashfs-tools/$tool" \
-                "$SQUASHFS_TOOLS_PREFIX/bin/$tool"
-        done
-        # LAST, so an interrupted build is not mistaken for a finished one.
+        echo "vm-setup: installing squashfs-tools $SQUASHFS_TOOLS_PIN"
+        oracle_tar="${FLTH_ORACLE_TAR:-/repo/.oracle/squashfs-tools-$SQUASHFS_TOOLS_PIN.tar}"
+        [ -f "$oracle_tar" ] || {
+            echo "vm-setup: $oracle_tar is not there. Build it once with" >&2
+            echo "          scripts/oracle/build.sh, or pass FLTH_ORACLE_TAR." >&2
+            exit 1
+        }
+        tar -xf "$oracle_tar" -C /
+        # LAST, so an interrupted install is not mistaken for a finished one.
         printf '%s\n' "$SQUASHFS_TOOLS_PIN" > "$stamp"
     fi
 
