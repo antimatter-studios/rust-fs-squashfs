@@ -78,11 +78,14 @@ name: CI
 # workflow can do none of those for its caller; rust-fs-core's driver-job.yml
 # says why at its top.
 #
-# TWO PROFILES (#172). scripts/ci-plan.sh plans one from the event. A pull
-# request, every layer of a stack, runs QUICK: unit, lint, the shell tests
-# and semver; test, test-arm64, cli and guest-smoke are skipped. The merge
-# queue, a push to main, a manual dispatch and any event the planner does not
-# know run FULL: every job above. tests/scripts/ci-plan.sh holds the table.
+# ONE PIPELINE, ON EVERY EVENT (#172, superseded). scripts/ci-plan.sh
+# answers full for a pull request, every layer of a stack, the merge queue, a
+# push to main, a manual dispatch and any event it has never heard of, so
+# every job above runs on each of them. An event is never the reason a suite
+# does not run: a defect the merge queue finds has already been reviewed as
+# green. The one skip left is the change's path answer, a diff of
+# documentation alone, and a DRAFT runs nothing at all. tests/scripts/ci-plan.sh
+# holds the table.
 
 on:
   pull_request:
@@ -97,8 +100,8 @@ on:
   # on the same commit, under a second run that nothing reads.
   push:
     branches: [main]
-  # A manual run of the full pipeline on any branch: the full-suite and
-  # oracle evidence a pull request's quick profile does not give.
+  # A manual run of the full pipeline on any branch, a pull request or
+  # not: it is the same pipeline a pull request runs.
   workflow_dispatch:
   # CALLABLE, so release.yml runs THIS gate on the tag's commit instead of
   # keeping a second copy of the test jobs. A call takes the caller's event --
@@ -158,8 +161,9 @@ jobs:
     runs-on: ${{ needs.changes-gate.outputs.runner }}
     outputs:
       code: ${{ steps.c.outputs.code }}
-      # quick for a pull request, full for everything else, including an
-      # event scripts/ci-plan.sh has never heard of.
+      # full for every event, including an event scripts/ci-plan.sh has
+      # never heard of: a pull request, every layer of a stack, the merge
+      # queue, a push and a dispatch all run the same pipeline.
       profile: ${{ steps.p.outputs.profile }}
     steps:
       - uses: actions/checkout@v4
@@ -310,9 +314,9 @@ jobs:
       # The three tiers this job has always run: the debug suite with the
       # overflow handshake, the lint gate (fmt, clippy, core's ci-gate), and
       # the shell tests. `test:unit` is the shared workflow's own default;
-      # naming all three keeps them in one job, which is what the quick
-      # pull-request profile runs. The full profile also runs lint in `test`
-      # and the shell tests in `test-arm64`.
+      # naming all three keeps them in one job, which is the one place every
+      # event runs them on x86_64. `test` also runs lint and `test-arm64`
+      # the shell tests, on the other architecture.
       tiers: test:unit lint test:scripts
 
   test-gate:
@@ -927,9 +931,10 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           # false only for a change to documentation alone.
           CODE: ${{ needs.changes.outputs.code }}
-          # quick only for a pull request. scripts/ci-plan.sh names the jobs
-          # each profile and answer may skip, and refuses a missing or
-          # invalid plan, so a plan that never arrived fails here.
+          # full for every event that runs. scripts/ci-plan.sh names the
+          # jobs the answer may skip -- only a documentation-only change
+          # skips any -- and refuses a missing or invalid plan, so a plan
+          # that never arrived fails here.
           PROFILE: ${{ needs.changes.outputs.profile }}
         run: |
           set -euo pipefail
