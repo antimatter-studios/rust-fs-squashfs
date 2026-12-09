@@ -489,6 +489,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/test-floor.sh images 131'
 
   test:oracle:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'squashfs-tools and this crate read each other — every tool call made inside the harness VM'
     # NO `vm:up` HERE, deliberately. The first oracle call in each test
     # process brings the VM up (idempotent, milliseconds when it is
@@ -505,6 +508,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/test-floor.sh oracle 98'
 
   test:kernel:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'The driver reads, THE KERNEL reads back: our images loop-mounted by Linux in the guest'
     # The gap unsquashfs cannot close: it reads the format from the same
     # project that wrote the images, and Linux is the thing the images are
@@ -520,6 +526,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/test-floor.sh kernel 16'
 
   test:vm:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'The whole suite, compiled and run INSIDE the harness VM (how a Mac runs the Linux tests)'
     # LOCAL, AND NOT A CI JOB. CI used to run this weekly in guest-suite.yml,
     # and every test it runs already runs in CI's own jobs, so it repeated
@@ -562,6 +571,9 @@ tasks:
         bash ../rust-fs-core/scripts/test-floor.sh vm 310
 
   test:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'Everything, exactly as CI runs it — natively on Linux, inside the VM anywhere else'
     # WE RUN THE LINUX TESTS ON LINUX. This host is Linux, so they run
     # here; on a Mac there is no SquashFS module, no loop mount and no
@@ -581,6 +593,9 @@ tasks:
         "{{.CHORE_EXE}}" test:native
 
   test:native:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'The suite on this (Linux) host: unit (debug), the oracles, the kernel oracles, the rest (release), the scripts'
     cmds:
       - task: test:unit

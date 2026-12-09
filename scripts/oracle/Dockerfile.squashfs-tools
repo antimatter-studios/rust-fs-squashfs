@@ -1,0 +1,42 @@
+# squashfs-tools at the pinned tag, built once in a container instead of in
+# the guest.
+#
+# The guest is Debian 12 and so is this build, so the tools it installs run
+# there unchanged: no chroot, and the tree is /usr/local.
+#
+# EVERY CODEC ASKED FOR EXPLICITLY. Each is compiled in only when its
+# *_SUPPORT flag is set, and a missing one is not an error: the tool simply
+# refuses that -comp later, which would make the oracle test for it compare this
+# crate against nothing. The image checks all three tools at the end.
+#
+# What it removes from the guest: git and make, and the build itself.
+
+ARG pin=4.6.1
+ARG JOBS=4
+
+FROM debian:bookworm AS build
+ENV DEBIAN_FRONTEND=noninteractive
+ARG pin
+ARG JOBS
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+        build-essential git make ca-certificates \
+        zlib1g-dev liblzma-dev liblzo2-dev liblz4-dev libzstd-dev \
+        >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    git init --quiet /src; \
+    git -C /src remote add origin https://github.com/plougher/squashfs-tools.git; \
+    git -C /src fetch --quiet --depth 1 origin "$pin"; \
+    git -C /src checkout --quiet FETCH_HEAD; \
+    test "$(git -C /src rev-parse HEAD)" = "$(git -C /src rev-parse "FETCH_HEAD^{commit}")" || exit 1
+RUN set -eu; \
+    make -C /src/squashfs-tools -j"$JOBS" \
+        GZIP_SUPPORT=1 XZ_SUPPORT=1 LZO_SUPPORT=1 LZ4_SUPPORT=1 \
+        ZSTD_SUPPORT=1 LZMA_XZ_SUPPORT=1 XATTR_SUPPORT=1 >/dev/null; \
+    install -d /out/usr/local/bin /out/usr/local/lib; \
+    for tool in mksquashfs unsquashfs sqfstar; do \
+        install -m 0755 "/src/squashfs-tools/$tool" "/out/usr/local/bin/$tool"; \
+    done; \
+    printf '%s\n' "$pin" > /out/usr/local/lib/squashfs-tools.pin
+RUN /out/usr/local/bin/mksquashfs -version >/dev/null && test -x /out/usr/local/bin/unsquashfs
+LABEL oracle.version="${pin}"

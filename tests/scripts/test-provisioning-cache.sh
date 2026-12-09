@@ -57,6 +57,10 @@ unset LINUX_HARNESS_SHA LINUX_HARNESS_URL 2>/dev/null || true
 # copy is exactly the input a new setup script presents.
 cp scripts/vm-setup.sh "$tmp/setup-a.sh"
 cp scripts/vm-setup.sh "$tmp/setup-b.sh"
+# The pin is read from /repo in the guest, where the harness mounts this
+# checkout. On the host it is read from here, so the copies name the same
+# file and the key is over the same script.
+sed -i "s|^REPO=/repo$|REPO=$ROOT|" "$tmp/setup-a.sh" "$tmp/setup-b.sh"
 printf '\n# one more comment: a changed setup script\n' >> "$tmp/setup-b.sh"
 
 # `env ARGS bash -c` rather than `VAR=value key`: the function's own
@@ -127,8 +131,10 @@ ok
 pin_ref="$(sed -n 's/^ *LINUX_HARNESS_REF: *//p' chores.yml | sed -n 1p)"
 pin_url="$(sed -n 's/^ *LINUX_HARNESS_URL: *//p' chores.yml | sed -n 1p)"
 read -r script_ref script_url < <(
+    # The copy, not the checkout: it differs only in REPO, which the guest
+    # mounts at /repo and this host does not have.
     env -u LINUX_HARNESS_REF -u LINUX_HARNESS_URL -u LINUX_HARNESS_SHA -u FLTH_SHARE \
-        bash -c '. scripts/vm-setup.sh >/dev/null; printf "%s %s\n" "$HARNESS_REF" "$HARNESS_URL"'
+        bash -c '. "$1" >/dev/null; printf "%s %s\n" "$HARNESS_REF" "$HARNESS_URL"' _ "$tmp/setup-a.sh"
 )
 [ "$script_ref" = "$pin_ref" ] ||
     bad "vm-setup.sh defaults the harness to '$script_ref', chores.yml pins '$pin_ref'"

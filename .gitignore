@@ -60,3 +60,4 @@ tests/fixtures/*.sqfs
 # instead of the pinned release (see the rust-fs-core entry in Cargo.toml).
 # It is one machine's choice, so it is never committed.
 /.cargo/config.toml
+.oracle/
