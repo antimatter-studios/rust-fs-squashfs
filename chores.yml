@@ -213,14 +213,14 @@ vars:
   # v0.5.1 adds `SalvageAdapter::candidate_id`, for records that share bytes.
   # v0.5.2 supplies `test_support::FileVolume` and the salvage conformance
   # kit's `SourceDriver`, so no test holds a disk image in memory.
-  FS_CORE_REF: latest
+  FS_CORE_REF: main
   # What `chore siblings` checks out, for its scripts: rust-fs-core #557. A
   # passing tier up to 10% over its output budget warns, and more than 10% over
   # fails. Both refs follow `latest`, the tag a release moves by itself: a
   # fixed version went stale between releases, and upgrading it was the fuss
   # this replaces. The crate version in Cargo.toml is a range for the same
   # reason.
-  FS_CORE_SCRIPTS_REF: latest
+  FS_CORE_SCRIPTS_REF: main
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # v0.3.0 is the release with `vm.sh session`, which the test runner runs
   # cargo through so a run ends its use of the VM however it ends; v0.2.0

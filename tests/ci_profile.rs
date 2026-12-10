@@ -3857,21 +3857,21 @@ fn every_declaration_of_the_am_fs_core_pin_names_the_same_version() {
     assert!(
         !refs.is_empty(),
         "no ref names the rust-fs-core checkout, so nothing here could say \
-         `latest`; a workflow that lost its FS_CORE_REF builds against whatever \
+         `main`; a workflow that lost its FS_CORE_REF builds against whatever \
          is beside it, or fails before the first step"
     );
     let fixed: Vec<String> = refs
         .iter()
-        .filter(|(_, _, v)| v != "latest")
+        .filter(|(_, _, v)| v != "main")
         .map(|(file, spelling, v)| format!("{file}: {spelling} says {v}"))
         .collect();
     assert!(
         fixed.is_empty(),
-        "these refs do not name `latest`, the tag a release moves by itself: \
-         {fixed:?}. A fixed tag or a commit goes stale between releases, and \
-         every one of them has to be moved by hand: the nightly fuzz run stayed \
-         on v0.2.10 for a week after the crate moved to v0.2.13, and was red \
-         for four nights on a bug core had already fixed."
+        "these refs do not name `main`, the branch every sibling checkout is on: \
+         {fixed:?}. A tag leaves the checkout detached and a commit goes stale \
+         the moment main moves, so anyone using the sibling gets what nobody \
+         updated; a project that needs another ref makes a git worktree of the \
+         sibling, which nobody else reads (core #608's guard)."
     );
 }
 
@@ -3908,15 +3908,15 @@ mod core_pin_parser {
         assert!(is_a_version_range("0.5"));
     }
 
-    /// The workflow spelling, which is the tag a release moves by itself.
+    /// The workflow spelling: the branch every sibling checkout is on.
     #[test]
-    fn the_env_variables_declare_latest() {
-        let yaml = "  FS_CORE_REF: latest\n  FS_CORE_SCRIPTS_REF: latest\n";
+    fn the_env_variables_declare_main() {
+        let yaml = "  FS_CORE_REF: main\n  FS_CORE_SCRIPTS_REF: main\n";
         assert_eq!(
             am_fs_core_refs_declared(yaml),
             vec![
-                ("`FS_CORE_REF`".to_string(), "latest".to_string()),
-                ("`FS_CORE_SCRIPTS_REF`".to_string(), "latest".to_string()),
+                ("`FS_CORE_REF`".to_string(), "main".to_string()),
+                ("`FS_CORE_SCRIPTS_REF`".to_string(), "main".to_string()),
             ],
         );
     }
