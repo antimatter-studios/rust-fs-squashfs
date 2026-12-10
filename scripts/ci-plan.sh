@@ -17,7 +17,7 @@
 # ci-ok fails rather than guess.
 set -euo pipefail
 
-FULL_ONLY="test test-arm64 cli guest-smoke"
+FULL_ONLY="test test-arm64 cli cli-windows-x86_64 cli-windows-arm64 guest-smoke"
 CODE_ONLY="test test-arm64 guest-smoke"
 
 usage() { echo "usage: ci-plan.sh profile <event> | skippable <profile> <code>" >&2; exit 2; }

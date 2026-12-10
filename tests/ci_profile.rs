@@ -3973,7 +3973,7 @@ fn profile_events_publish_the_plan_and_full_jobs_remain_required() {
         assert_eq!(
             String::from_utf8(skipped.stdout).unwrap().trim(),
             if expected == "quick" {
-                "test test-arm64 cli guest-smoke"
+                "test test-arm64 cli cli-windows-x86_64 cli-windows-arm64 guest-smoke"
             } else {
                 ""
             }
@@ -4003,8 +4003,8 @@ fn profile_events_publish_the_plan_and_full_jobs_remain_required() {
             ("${{ github.event_name }}", "pull_request"),
             ("echo \"profile=$profile\" >> \"$GITHUB_OUTPUT\"", "true"),
             (
-                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, are-dependency-updated-gate, are-dependency-updated, ci-ok-gate]",
-                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, are-dependency-updated-gate, are-dependency-updated, ci-ok-gate]",
+                "needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, are-dependency-updated-gate, are-dependency-updated, ci-ok-gate]",
+                "needs: [changes-gate, changes, unit-gate, unit, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, are-dependency-updated-gate, are-dependency-updated, ci-ok-gate]"
             ),
             ("if: always()", "if: false"),
             ("  test:\n", "  test:\n    continue-on-error: true\n"),
