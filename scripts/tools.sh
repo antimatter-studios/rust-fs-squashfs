@@ -93,8 +93,11 @@ install_linux() {
         prefix=(--via sudo)
     fi
     echo "tools: installing with apt-get: $pkgs"
+    # The script is core's, run in place from the sibling checkout.
+    script="$REPO/../rust-fs-core/scripts/ci-ensure-packages.sh"
+    [ -f "$script" ] || { echo "tools: $script is missing -- run 'chore siblings'" >&2; exit 1; }
     # shellcheck disable=SC2086  # the package list splits into words
-    bash "$REPO/scripts/ci-ensure-packages.sh" "${prefix[@]}" $pkgs
+    bash "$script" "${prefix[@]}" $pkgs
 }
 
 gap="$(missing)"
