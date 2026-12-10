@@ -3650,56 +3650,83 @@ fn every_workflow_that_installs_chore_uses_core_s_action() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Which `rust-fs-core` this crate is built against, as stated in one file.
+/// The `X.Y` version a manifest declares for `rust-fs-core`, as written.
 ///
-/// Three spellings, because the pin is a dependency version in a
-/// manifest, an environment variable in a workflow, and once an
-/// argument to `git clone`. All three are returned normalised without
-/// the leading `v`, paired with the spelling that produced them so a
-/// failure names what to edit.
+/// One spelling, because the dependency is a version range in a manifest
+/// and nothing else: a path or git dependency is returned as written
+/// too, so the guard that refuses those names the line rather than the
+/// file going silent.
 ///
-/// A comment is not a declaration. `chores.yml` explains its pin in
-/// prose that names three versions, and a scan that read those would
+/// A comment is not a declaration. `chores.yml` explains the ref in
+/// prose that names several releases, and a scan that read those would
 /// report a disagreement nobody can fix.
+fn am_fs_core_version_ranges_declared(text: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || !line.starts_with("rust-fs-core") {
+            continue;
+        }
+        // Bare (`rust-fs-core = "X.Y"`) or a table that names features
+        // (`rust-fs-core = { version = "X.Y", features = [...] }`).
+        let spec = quoted_value_after(line, "rust-fs-core")
+            .or_else(|| quoted_value_after(line, "version"));
+        if let Some(spec) = spec {
+            found.push(("the rust-fs-core dependency".to_string(), spec));
+        }
+    }
+    found
+}
+
+/// The refs a workflow names for the `rust-fs-core` checkout, as written.
 ///
-/// A value that is not a literal version is not a declaration either:
-/// `release.yml` clones `--branch "$FS_CORE_REF"`, which is the
-/// variable declared above it and not a second, independent pin.
-fn am_fs_core_versions_declared(text: &str) -> Vec<(String, String)> {
+/// Two spellings, because a ref is an environment variable in a workflow
+/// and once an argument to `git clone`. Both are returned as written,
+/// so a failure names what to edit, and the guard requires `latest` of
+/// each: a fixed tag or a commit is one a release has to move by hand.
+///
+/// A value that is not a literal ref is not a declaration: a workflow
+/// clones `--branch "$FS_CORE_REF"`, which is the variable declared
+/// above it and not a second, independent ref.
+fn am_fs_core_refs_declared(text: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('#') {
             continue;
         }
-        if line.contains("rust-fs-core") {
-            if let Some(v) = quoted_value_after(line, "version") {
-                let v = v.trim_start_matches('=').to_string();
-                found.push(("the rust-fs-core dependency's `version`".to_string(), v));
-            }
-        }
-        // `rust-fs-core = "=X.Y.Z"`: the dependency as a bare version.
-        if line.starts_with("rust-fs-core") {
-            if let Some(v) = quoted_value_after(line, "rust-fs-core") {
-                if let Some(v) = as_version(v.trim_start_matches('=')) {
-                    found.push(("the rust-fs-core dependency".to_string(), v));
-                }
-            }
-        }
-        if let Some(rest) = line.split_once("FS_CORE_REF:") {
-            if let Some(v) = as_version(rest.1) {
-                found.push(("`FS_CORE_REF`".to_string(), v));
+        for key in ["FS_CORE_REF", "FS_CORE_SCRIPTS_REF"] {
+            if let Some(value) = literal_after(line, key) {
+                found.push((format!("`{key}`"), value));
             }
         }
         if line.contains("rust-fs-core") {
             if let Some(rest) = line.split_once("--branch ") {
-                if let Some(v) = as_version(rest.1.split_whitespace().next().unwrap_or("")) {
-                    found.push(("the `git clone --branch` ref".to_string(), v));
+                let value = rest.1.split_whitespace().next().unwrap_or("");
+                let value = value.trim_matches(|c| c == '"' || c == '\'');
+                if !value.is_empty() && !value.starts_with('$') {
+                    found.push((
+                        "the `git clone --branch` ref".to_string(),
+                        value.to_string(),
+                    ));
                 }
             }
         }
     }
     found
+}
+
+/// The literal value after `key:`, if the line names one.
+fn literal_after(line: &str, key: &str) -> Option<String> {
+    let rest = line.split_once(key)?.1;
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let value = rest.split_whitespace().next().unwrap_or("");
+    let value = value.trim_matches(|c| c == '"' || c == '\'');
+    if value.is_empty() || value.starts_with('$') {
+        None
+    } else {
+        Some(value.to_string())
+    }
 }
 
 /// The value of `key = "..."` on a line, if it is there.
@@ -3711,8 +3738,8 @@ fn quoted_value_after(line: &str, key: &str) -> Option<String> {
     Some(inner[..end].to_string())
 }
 
-/// `v0.2.13`, `"0.2.13"` and `0.2.13` are the same pin; `"$FS_CORE_REF"`
-/// and `main` are not pins at all.
+/// `v0.2.13`, `"0.2.13"` and `0.2.13` are the same release tag;
+/// `"$FS_CORE_REF"` and `main` are not tags at all.
 fn as_version(raw: &str) -> Option<String> {
     let t = raw.trim().trim_matches(|c| c == '"' || c == '\'');
     let t = t.strip_prefix('v').unwrap_or(t);
@@ -3728,11 +3755,23 @@ fn as_version(raw: &str) -> Option<String> {
     }
 }
 
+/// `X.Y` and nothing else: two dot-separated numbers, with no patch,
+/// no `=`, no `*` and no leading `v`. A range is what a consumer
+/// gets, and cargo takes the newest patch in it.
+fn is_a_version_range(raw: &str) -> bool {
+    let parts: Vec<&str> = raw.split('.').collect();
+    parts.len() == 2
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Every file that declares one.
 ///
 /// A fixed list rather than a walk: the point is that each of these is
-/// known to carry a pin, so one that stops carrying it is a failure
-/// rather than a file the walk no longer visits.
+/// known to carry a declaration -- a manifest a range, a workflow a ref --
+/// so one that stops carrying it is a failure rather than a file the
+/// walk no longer visits.
 const FILES_THAT_PIN_AM_FS_CORE: &[&str] = &[
     "Cargo.toml",
     "fuzz/Cargo.toml",
@@ -3742,9 +3781,10 @@ const FILES_THAT_PIN_AM_FS_CORE: &[&str] = &[
 ];
 
 /// Every file that names the `rust-fs-core` this crate is built against
-/// names the same one.
+/// names one version range, and every ref it is checked out at is
+/// `latest`.
 ///
-/// Five files carry that version and nothing compared them.
+/// Five files carried a fixed release and nothing compared them.
 /// `.github/workflows/fuzz.yml` cloned `v0.2.10` for the week after the
 /// crate moved to `v0.2.13`, so the nightly fuzz run went red four
 /// nights running — 23rd to 26th of September — on
@@ -3756,124 +3796,168 @@ const FILES_THAT_PIN_AM_FS_CORE: &[&str] = &[
 /// not fail at all, because `version = "0.2.10"` is `^0.2.10` and
 /// 0.2.13 satisfies it (#128).
 ///
+/// The owner's rule (2026-12-10) is that every crate version is a
+/// range `X.Y`, solidified only by a publish, and every ref is
+/// `latest`, the tag a release moves by itself. A fixed version went
+/// stale between releases, and moving it by hand was the fuss this
+/// replaces (#557). The ranges and the refs are compared apart, because
+/// a manifest's `0.5` can never equal a workflow's `latest`.
+///
 /// The count is asserted as well as the agreement. A scan that stopped
 /// matching would otherwise report perfect agreement among nothing,
 /// which is the failure this whole file is written against.
 #[test]
 fn every_declaration_of_the_am_fs_core_pin_names_the_same_version() {
     let root = manifest_dir();
-    let mut declared: Vec<(&str, String, String)> = Vec::new();
+    let mut ranges: Vec<(&str, String, String)> = Vec::new();
+    let mut refs: Vec<(&str, String, String)> = Vec::new();
     let mut silent = Vec::new();
 
     for rel in FILES_THAT_PIN_AM_FS_CORE {
-        let found = am_fs_core_versions_declared(&read_or_panic(&root.join(rel)));
-        if found.is_empty() {
+        let text = read_or_panic(&root.join(rel));
+        let declared = am_fs_core_version_ranges_declared(&text);
+        let named = am_fs_core_refs_declared(&text);
+        if declared.is_empty() && named.is_empty() {
             silent.push(*rel);
         }
-        for (spelling, version) in found {
-            declared.push((rel, spelling, version));
+        for (spelling, range) in declared {
+            ranges.push((rel, spelling, range));
+        }
+        for (spelling, reference) in named {
+            refs.push((rel, spelling, reference));
         }
     }
 
     assert!(
         silent.is_empty(),
-        "these files are listed as declaring the rust-fs-core pin and no longer do: \
-         {silent:?}. Either the pin moved somewhere this guard does not read -- in \
-         which case add it to FILES_THAT_PIN_AM_FS_CORE -- or the file stopped \
-         pinning the sibling and now builds against whatever is checked out."
+        "these files are listed as declaring the rust-fs-core range or ref and no \
+         longer do: {silent:?}. Either the declaration moved somewhere this guard \
+         does not read -- in which case add it to FILES_THAT_PIN_AM_FS_CORE -- or \
+         the file stopped naming the sibling and now builds against whatever is \
+         checked out."
     );
 
-    let agreed = &declared[0].2;
-    let disagreeing: Vec<String> = declared
+    let agreed = &ranges[0].2;
+    let disagreeing: Vec<String> = ranges
         .iter()
         .filter(|(_, _, v)| v != agreed)
         .map(|(file, spelling, v)| format!("{file}: {spelling} says {v}"))
         .collect();
     assert!(
         disagreeing.is_empty(),
-        "the rust-fs-core pin disagrees across the files that declare it. \
-         {}: {} says {agreed}, but {disagreeing:?}. A bump has to move every \
-         one of them: the last one that did not left the nightly fuzz run \
-         building against a release the rest of the crate had left behind, \
+        "the rust-fs-core version range disagrees across the manifests that \
+         declare it. {}: {} says {agreed}, but {disagreeing:?}. A bump has to \
+         move every one of them: the last one that did not left the nightly fuzz \
+         run building against a release the rest of the crate had left behind, \
          red for four nights on a bug core had already fixed.",
-        declared[0].0,
-        declared[0].1,
+        ranges[0].0,
+        ranges[0].1,
+    );
+
+    assert!(
+        !refs.is_empty(),
+        "no ref names the rust-fs-core checkout, so nothing here could say \
+         `latest`; a workflow that lost its FS_CORE_REF builds against whatever \
+         is beside it, or fails before the first step"
+    );
+    let fixed: Vec<String> = refs
+        .iter()
+        .filter(|(_, _, v)| v != "latest")
+        .map(|(file, spelling, v)| format!("{file}: {spelling} says {v}"))
+        .collect();
+    assert!(
+        fixed.is_empty(),
+        "these refs do not name `latest`, the tag a release moves by itself: \
+         {fixed:?}. A fixed tag or a commit goes stale between releases, and \
+         every one of them has to be moved by hand: the nightly fuzz run stayed \
+         on v0.2.10 for a week after the crate moved to v0.2.13, and was red \
+         for four nights on a bug core had already fixed."
     );
 }
 
 mod core_pin_parser {
-    use super::{am_fs_core_versions_declared, as_version};
+    use super::{
+        am_fs_core_refs_declared, am_fs_core_version_ranges_declared, as_version,
+        is_a_version_range,
+    };
 
     /// The real dependency line, in both manifests' shape.
     #[test]
-    fn a_path_dependency_declares_its_version() {
-        let toml = "rust-fs-core = { path = \"../rust-fs-core\", version = \"0.2.13\" }\n";
+    fn a_table_dependency_declares_its_range() {
+        let toml = "rust-fs-core = { path = \"../rust-fs-core\", version = \"0.5\" }\n";
         assert_eq!(
-            am_fs_core_versions_declared(toml),
-            vec![(
-                "the rust-fs-core dependency's `version`".to_string(),
-                "0.2.13".to_string()
-            )],
+            am_fs_core_version_ranges_declared(toml),
+            vec![("the rust-fs-core dependency".to_string(), "0.5".to_string())],
         );
     }
 
-    /// The exact registry spelling, bare and in a table.
+    /// The range spelling, bare and in a table, and what is not one.
     #[test]
-    fn an_exact_registry_version_declares_its_version() {
+    fn a_range_declares_its_version() {
         for toml in [
-            "rust-fs-core = \"=0.4.3\"\n",
-            "rust-fs-core = { version = \"=0.4.3\", features = [\"cli\"] }\n",
+            "rust-fs-core = \"0.5\"\n",
+            "rust-fs-core = { version = \"0.5\", features = [\"cli\"] }\n",
         ] {
-            let found = am_fs_core_versions_declared(toml);
+            let found = am_fs_core_version_ranges_declared(toml);
             assert_eq!(found.len(), 1, "{toml}: {found:?}");
-            assert_eq!(found[0].1, "0.4.3", "{toml}");
+            assert_eq!(found[0].1, "0.5", "{toml}");
         }
+        for spec in ["=0.5", "=0.5.2", "0.5.2", "0", "0.5.*", "0.5.0-rc1"] {
+            assert!(!is_a_version_range(spec), "{spec} must not pass as `X.Y`");
+        }
+        assert!(is_a_version_range("0.5"));
     }
 
-    /// The workflow spelling, with and without the `v`.
+    /// The workflow spelling, which is the tag a release moves by itself.
     #[test]
-    fn the_env_variable_declares_its_version() {
+    fn the_env_variables_declare_latest() {
+        let yaml = "  FS_CORE_REF: latest\n  FS_CORE_SCRIPTS_REF: latest\n";
         assert_eq!(
-            am_fs_core_versions_declared("  FS_CORE_REF: v0.2.13\n"),
-            vec![("`FS_CORE_REF`".to_string(), "0.2.13".to_string())],
+            am_fs_core_refs_declared(yaml),
+            vec![
+                ("`FS_CORE_REF`".to_string(), "latest".to_string()),
+                ("`FS_CORE_SCRIPTS_REF`".to_string(), "latest".to_string()),
+            ],
         );
     }
 
     /// The clone spelling, which is how fuzz.yml carried its pin when
-    /// it drifted.
+    /// it drifted: a literal ref there is a second declaration, and one
+    /// the guard holds to `latest` too.
     #[test]
-    fn a_clone_branch_declares_its_version() {
+    fn a_clone_branch_declares_its_ref() {
         let line = "run: git clone --depth 1 --branch v0.2.10 \
                     https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core\n";
         assert_eq!(
-            am_fs_core_versions_declared(line),
+            am_fs_core_refs_declared(line),
             vec![(
                 "the `git clone --branch` ref".to_string(),
-                "0.2.10".to_string()
+                "v0.2.10".to_string()
             )],
         );
     }
 
-    /// `chores.yml` explains its pin in prose naming three versions.
+    /// `chores.yml` explains the ref in prose naming three versions.
     /// Reading those would report a disagreement with nothing to edit.
     #[test]
     fn a_comment_naming_a_version_is_not_a_declaration() {
         let yaml = "  # v0.2.13: the release whose wrapper answers --verbose.\n  \
                     # v0.2.11 and v0.2.12 satisfy the dependency but not this.\n";
-        assert!(am_fs_core_versions_declared(yaml).is_empty());
+        assert!(am_fs_core_version_ranges_declared(yaml).is_empty());
+        assert!(am_fs_core_refs_declared(yaml).is_empty());
     }
 
     /// `release.yml` clones `--branch "$FS_CORE_REF"`. That is the
-    /// variable two lines up, not a second pin, and counting it would
+    /// variable two lines up, not a second ref, and counting it would
     /// make the guard unsatisfiable.
     #[test]
     fn a_branch_that_is_a_variable_is_not_a_declaration() {
         let line = "run: git clone --depth 1 --branch \"$FS_CORE_REF\" \
                     https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core\n";
-        assert!(am_fs_core_versions_declared(line).is_empty());
+        assert!(am_fs_core_refs_declared(line).is_empty());
     }
 
-    /// A branch name is not a version. A pin moved to `main` is a pin
+    /// A release tag is a version. A ref moved to `main` is a ref
     /// abandoned, and the empty result makes its file silent, which
     /// the guard fails on separately.
     #[test]
@@ -4439,18 +4523,20 @@ fn the_chore_download_retries_a_transient_server_error() {
     );
 }
 
-/// The `rust-fs-core` the crate links is one exact release from crates.io,
-/// never a path or a git checkout.
+/// The `rust-fs-core` the crate links is a crates.io version range,
+/// never a path, a git checkout or an exact release.
 ///
 /// A path dependency built whatever was checked out beside the
 /// repository, so two machines with the same commit could link two
-/// different cores, and nothing in the tree recorded which. An exact
-/// registry version (`=X.Y.Z`, not `^X.Y.Z`) names one crate everywhere,
-/// and both lockfiles must resolve it from crates.io. A local checkout is
-/// used through an untracked `.cargo/config.toml` `[patch.crates-io]`,
-/// which `.gitignore` keeps out of the tree.
+/// different cores, and nothing in the tree recorded which. A range
+/// (`X.Y`, with no patch) is the same requirement everywhere, and it
+/// takes the newest patch in that minor, so a patch release needs no
+/// commit here; both lockfiles must resolve it from crates.io, and they
+/// record the version a build actually used. A local checkout is used
+/// through an untracked `.cargo/config.toml` `[patch.crates-io]`, which
+/// `.gitignore` keeps out of the tree.
 #[test]
-fn rust_fs_core_is_an_exact_crates_io_version_with_a_local_patch_kept_out_of_git() {
+fn rust_fs_core_is_a_crates_io_version_range_with_a_local_patch_kept_out_of_git() {
     let root = manifest_dir();
     for manifest in ["Cargo.toml", "fuzz/Cargo.toml"] {
         let text = read_or_panic(&root.join(manifest));
@@ -4461,7 +4547,7 @@ fn rust_fs_core_is_an_exact_crates_io_version_with_a_local_patch_kept_out_of_git
             .collect();
         // One line, or two when [dev-dependencies] repeats it to add the
         // `test-support` feature for the suite. Every line is held to the
-        // same rule, and they name the same version.
+        // same rule, and they name the same range.
         assert!(
             !lines.is_empty(),
             "{manifest}: expected a rust-fs-core dependency line, found none"
@@ -4472,17 +4558,19 @@ fn rust_fs_core_is_an_exact_crates_io_version_with_a_local_patch_kept_out_of_git
                 !line.contains("path") && !line.contains("git"),
                 "{manifest}: rust-fs-core is pinned by path or git ({line}); pin it by version only"
             );
-            // Bare (`rust-fs-core = "=X.Y.Z"`) or a table that names features
-            // (`rust-fs-core = { version = "=X.Y.Z", features = [...] }`).
+            // Bare (`rust-fs-core = "X.Y"`) or a table that names features
+            // (`rust-fs-core = { version = "X.Y", features = [...] }`).
             let spec = quoted_value_after(line, "rust-fs-core")
                 .or_else(|| quoted_value_after(line, "version"))
                 .unwrap_or_default();
             assert!(
-                spec.starts_with('=') && as_version(&spec[1..]).is_some(),
-                "{manifest}: rust-fs-core is {spec:?}, not an exact `=X.Y.Z`"
+                is_a_version_range(&spec),
+                "{manifest}: rust-fs-core is {spec:?}, not a range `X.Y` with no \
+                 patch, no `=`, no `*` and no `v`"
             );
             specs.push(spec);
         }
+        specs.sort();
         specs.dedup();
         assert_eq!(
             specs.len(),

@@ -32,10 +32,11 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   # The sibling this crate is built against, as a declaration rather than
-  # an argument buried in a `run:` line. It stayed at v0.2.10 for a week
-  # after Cargo.toml moved to v0.2.13, and the nightly run went red four
-  # nights running on an overflow core had already fixed (#128).
-  FS_CORE_REF: v0.5.2
+  # an argument buried in a `run:` line. It is `latest`, the tag a release
+  # moves by itself: it stayed at v0.2.10 for a week after Cargo.toml
+  # moved to v0.2.13, and the nightly run went red four nights running
+  # on an overflow core had already fixed (#128).
+  FS_CORE_REF: latest
 
 # Read-only unless a job asks for more. This repository's default token
 # is read-write, and a workflow that declares nothing inherits it, so every
@@ -69,8 +70,8 @@ jobs:
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
 
       # The fuzz crate takes rust-fs-core from crates.io at the same
-      # exact version as the parent crate; the sibling checkout supplies
-      # the shared scripts, at that same release.
+      # range as the parent crate; the sibling checkout supplies the
+      # shared scripts, at `latest`.
       - name: Clone sibling rust-fs-core
         run: git clone --depth 1 --branch "$FS_CORE_REF" https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core
 

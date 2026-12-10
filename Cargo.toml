@@ -71,18 +71,19 @@ cli = ["dep:clap", "rust-fs-core/cli"]
 # `fs_core::ffi::FsCoreDevice` so an FSKit extension (or any FFI consumer)
 # can hand us a block-device resource.
 #
-# PINNED BY VERSION, NEVER BY PATH. An exact version from crates.io is the
+# PINNED BY VERSION, NEVER BY PATH. A range from crates.io, `X.Y`, is the
 # same crate on every machine and in CI, where a path dependency was
-# whatever happened to be checked out beside the repository. To build
-# against a local rust-fs-core, override it in your own, untracked
+# whatever happened to be checked out beside the repository; it takes the
+# newest patch in that minor, and Cargo.lock records the one a build used.
+# To build against a local rust-fs-core, override it in your own, untracked
 # `.cargo/config.toml` (ignored by .gitignore):
 #
 #     [patch.crates-io]
 #     rust-fs-core = { path = "../rust-fs-core" }
 #
-# The exact version agrees with FS_CORE_REF in chores.yml and release.yml,
-# and with fuzz/Cargo.toml and fuzz.yml; tests/ci_profile.rs fails if not.
-rust-fs-core = { version = "=0.5.2", features = ["layers"] }
+# The range agrees with fuzz/Cargo.toml, and FS_CORE_REF in chores.yml,
+# release.yml and fuzz.yml is `latest`; tests/ci_profile.rs fails if not.
+rust-fs-core = { version = "0.5", features = ["layers"] }
 # Serialization of the salvage evidence the shared layers exchange: the
 # candidate detail this crate defines. The same crate and features
 # rust-fs-core's `layers` uses. MIT/Apache-2.0.
@@ -126,7 +127,7 @@ clap = { version = "4.5", optional = true, default-features = false, features = 
 # The same rust-fs-core, with `test-support` for the suite: `FileVolume`, a
 # sparse image file opened as a `FileDevice`, so no test holds a disk image
 # in memory. Dev-only: the library a consumer links gains nothing from it.
-rust-fs-core = { version = "=0.5.2", features = ["layers", "test-support"] }
+rust-fs-core = { version = "0.5", features = ["layers", "test-support"] }
 # The suite's one way in to a fixture, to a squashfs-tools oracle and to the
 # kernel, all of which live in the fs-linux-test-harness VM. Dev-only: it never
 # reaches a consumer of this crate.
