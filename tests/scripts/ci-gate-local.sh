@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # `chore lint` runs rust-fs-core's ci-gate outside GitHub Actions, where the
-# workflow's top-level env is never exported. The profile-conditional jobs
-# (`test`, `test-arm64`, `cli`) are declared non-gating only
-# there, in ci.yml's `CI_GATE_NON_GATING`. A checker that reads that
-# declaration from the process environment alone passes in CI and fails on
-# every developer's machine (#184).
+# workflow's top-level env is never exported. A checker that read the
+# declaration from the process environment alone passed in CI and failed on
+# every developer's machine (#184), so this runs the checker exactly as
+# `chore lint` does, with every CI_GATE_* REMOVED from the environment.
 #
-# This runs the checker exactly as `chore lint` does, with the variable
-# REMOVED from the environment, because the CI job that runs this file
-# inherits it from the workflow and would otherwise prove nothing. Then it
-# proves the checker still refuses: a job dropped from the declaration, a new
-# conditional job nobody declared, and an explicit empty override. A job
-# gated only on changes.outputs.code is allowed without a declaration; keep
-# that control separate from the undeclared profile-conditional job (#209).
+# Two kinds of conditional job must survive that. `ci-ok-gate` carries
+# `always()` and is in ci-ok's needs, so it stays declared in ci.yml's
+# `CI_GATE_NON_GATING`; a job gated only on `changes.outputs.code` is
+# recognised by the checker itself and needs no declaration (#209). Then it
+# proves the checker still refuses: `ci-ok-gate` dropped from the
+# declaration, a new job carrying a condition the checker does not recognise
+# as that gate, and an explicit empty override that exempts nothing.
 #
 #   bash tests/scripts/ci-gate-local.sh
 set -uo pipefail
@@ -59,22 +58,22 @@ reset() { cp "$READY/$WF" "$SANDBOX/$WF"; }
 # The real workflow, read the way `chore lint` reads it.
 out="$(gate "$READY")" || fail "the unchanged workflow fails without CI's env: $out"
 
-# The declaration the checker used is the workflow's: drop one job from it
-# and that job is reported.
+# The declaration the checker used is the workflow's: the one job it exempts
+# is reported once it is dropped.
 reset
-sed -i.t 's/^\(  CI_GATE_NON_GATING: "[^"]*\) cli \([^"]*\)"/\1 \2"/' "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
+sed -i.t 's/^\(  CI_GATE_NON_GATING: "[^"]*\) ci-ok-gate"/\1"/' "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
 if cmp -s "$SANDBOX/$WF" "$READY/$WF"; then
     fail "the declaration was not edited, so the next case proves nothing"
 fi
 if out="$(gate "$SANDBOX")"; then
-    fail "a conditional job dropped from the declaration passes"
-elif ! grep -q "\`cli\`" <<<"$out"; then
-    fail "dropping \`cli\` from the declaration failed without naming it: $out"
+    fail "the conditional job dropped from the declaration passes"
+elif ! grep -q "\`ci-ok-gate\`" <<<"$out"; then
+    fail "dropping \`ci-ok-gate\` from the declaration failed without naming it: $out"
 fi
 
-# A job gated only on the code-change output is explicitly allowed by the
-# pinned checker, provided ci-ok reads that output. It is a positive control,
-# not evidence that an undeclared profile-conditional job must be refused.
+# A job gated only on the code-change output needs no declaration, provided
+# ci-ok reads that output. It is a positive control, not evidence that a job
+# carrying any other condition must be refused.
 reset
 sed -i.t 's/^\(    needs: \[changes-gate, changes,\) unit-gate,/\1 extra, unit-gate,/' "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
 cat >>"$SANDBOX/$WF" <<'YAML'
@@ -89,12 +88,18 @@ grep -q 'needs: \[changes-gate, changes, extra,' "$SANDBOX/$WF" ||
     fail "\`extra\` was not added to ci-ok's needs, so the next case proves nothing"
 out="$(gate "$SANDBOX")" || fail "an allowed path-gated job fails: $out"
 
-# Keep the undeclared-job refusal. A profile condition is not the checker's
-# exact code-change exception, so this job requires an explicit declaration.
-sed -i.t "s/^    if: needs.changes.outputs.code == 'true'$/    if: needs.changes.outputs.profile == 'full'/" "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
-if grep -q "^    if: needs.changes.outputs.code == 'true'$" "$SANDBOX/$WF"; then
-    fail "\`extra\` was not made profile-conditional, so the next case proves nothing"
-fi
+# Keep the undeclared-job refusal. A condition the checker does not read as
+# that gate is refused, so this job requires an explicit decision.
+reset
+sed -i.t 's/^\(    needs: \[changes-gate, changes,\) unit-gate,/\1 extra, unit-gate,/' "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
+cat >>"$SANDBOX/$WF" <<'YAML'
+  extra:
+    needs: changes
+    if: needs.changes.outputs.code == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
+YAML
 if out="$(gate "$SANDBOX")"; then
     fail "an undeclared conditional job passes"
 elif ! grep -q "\`extra\`" <<<"$out"; then
@@ -103,7 +108,8 @@ elif ! grep -q 'without being declared non-gating' <<<"$out"; then
     fail "the undeclared conditional job failed for another reason: $out"
 fi
 
-# The process environment still wins, including empty: no exemptions at all.
+# The process environment still wins, including empty: no exemptions at all,
+# so the job the declaration was holding is reported.
 if out="$(gate "$READY" CI_GATE_NON_GATING=)"; then
     fail "an explicit empty CI_GATE_NON_GATING passes"
 fi

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Tests for scripts/ci-plan.sh: the event-to-profile truth table and the
-# jobs ci-ok may accept as skipped under each profile.
+# jobs ci-ok may accept as skipped.
 #
-# Only a pull request may run the quick profile. The merge queue, a push, a
-# manual dispatch, a workflow_call and an unknown event must all run the full
-# pipeline, and an invalid plan must fail rather than skip anything.
+# Every event that runs runs the full pipeline: a pull request, the merge
+# queue, a push, a manual dispatch, a workflow_call and an event the planner
+# has never heard of. No profile skips a job -- only a documentation-only
+# change does -- and an invalid plan must fail rather than skip anything.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -24,7 +25,7 @@ expect() {
     fi
 }
 
-expect "pull_request is quick"      quick profile pull_request
+expect "pull_request is full"       full  profile pull_request
 expect "merge_group is full"        full  profile merge_group
 expect "push is full"               full  profile push
 expect "workflow_dispatch is full"  full  profile workflow_dispatch
@@ -36,10 +37,9 @@ expect "an empty event fails"       FAIL  profile ""
 
 expect "full + code skips nothing"  ""    skippable full true
 expect "full + docs skips the suites" "test test-arm64 guest-smoke" skippable full false
-expect "quick skips the full legs"  "test test-arm64 cli cli-windows-x86_64 cli-windows-arm64 guest-smoke" skippable quick true
-expect "quick + docs skips the same" "test test-arm64 cli cli-windows-x86_64 cli-windows-arm64 guest-smoke" skippable quick false
 expect "a missing profile fails"    FAIL  skippable "" true
 expect "an invalid profile fails"   FAIL  skippable fast true
+expect "the removed quick profile fails" FAIL skippable quick true
 expect "a missing code answer fails" FAIL skippable full ""
 expect "an invalid code answer fails" FAIL skippable full maybe
 expect "an unknown subcommand fails" FAIL plan pull_request

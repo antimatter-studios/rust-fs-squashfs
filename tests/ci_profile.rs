@@ -11,10 +11,10 @@
 //! change and the person who could have caught it.
 //!
 //! So `ci.yml` -- the workflow that actually gates a merge -- needs its
-//! own debug run, and this file is what keeps it there. It checks
-//! quick PR coverage separately from the full merge-group and manual
-//! dispatch gate: full-only debug and oracle paths must gate those
-//! events even though they deliberately do not run on a quick PR.
+//! own debug run, and this file is what keeps it there. Every event that
+//! runs runs the same pipeline, a ready pull request included: the only
+//! thing that skips a tier is the change's path answer, so a path-gated
+//! debug or oracle path still has to gate, on every one of them.
 //! It checks `ci.yml` specifically and is not satisfied by `release.yml` having
 //! one; see `a_checking_debug_run_that_is_not_in_ci_yml_does_not_satisfy_this_guard`
 //! for that distinction pinned as a test rather than left as a comment
@@ -734,14 +734,16 @@ const CODE_CONDITION: &str = "needs.changes.outputs.code == 'true'";
 const FULL_CODE_CONDITION: &str =
     "needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'";
 
-/// Model a code change in the selected event. The full-only condition
-/// gates the merge queue and manual full run, but never a quick PR run.
-/// Unknown conditions and failure suppression remain non-gating.
-fn gating_keys_of(job: &Yaml, event: &str) -> Vec<String> {
+/// Model a code change in the selected event. `scripts/ci-plan.sh` answers
+/// `full` for every event that runs -- a pull request, every layer of a
+/// stack, the merge queue, a push, a dispatch -- so the profile half of the
+/// full-code condition is always satisfied and both spellings gate on the
+/// change's path answer alone. A condition the guard does not read, and
+/// failure suppression, remain non-gating.
+fn gating_keys_of(job: &Yaml, _event: &str) -> Vec<String> {
     let keys = keys_of(job);
     let condition = field(job, "if").and_then(Yaml::as_str);
-    let path_gated = (condition == Some(CODE_CONDITION)
-        || (event != "pull_request" && condition == Some(FULL_CODE_CONDITION)))
+    let path_gated = (condition == Some(CODE_CONDITION) || condition == Some(FULL_CODE_CONDITION))
         && needs_of(job).iter().any(|n| n == "changes")
         && !keys.iter().any(|k| k == "continue-on-error");
     keys.into_iter()
@@ -1224,14 +1226,14 @@ fn assert_call_unconditional(job: &Yaml, name: &str, workflow: &str) {
     );
 }
 
-/// A CALL that is one of the full-profile jobs: skipped on a quick pull
-/// request and gating the merge queue and a manual dispatch, which is what
-/// [`assert_full_profile_job`] holds of a job that writes its steps here.
+/// A CALL that is one of the path-gated jobs: gating every event a code
+/// change reaches, which is what [`assert_path_gated_job`] holds of a job
+/// that writes its steps here.
 ///
 /// The step rule has no steps to read, so it is the call itself that must
 /// not be conditional beyond that: a call that may not run in the merge queue
 /// gates nothing however sound the workflow it names.
-fn assert_call_for_full_profile(job: &Yaml, name: &str, workflow: &str) {
+fn assert_call_for_path_gated_job(job: &Yaml, name: &str, workflow: &str) {
     assert!(
         !keys_of(job).iter().any(|k| k == "continue-on-error"),
         "{workflow} jobs.{name} must not be allowed to fail"
@@ -1239,14 +1241,10 @@ fn assert_call_for_full_profile(job: &Yaml, name: &str, workflow: &str) {
     assert_eq!(
         field(job, "if").and_then(Yaml::as_str),
         Some(FULL_CODE_CONDITION),
-        "{workflow} jobs.{name} must run for full code changes"
+        "{workflow} jobs.{name} must run for every code change"
     );
     assert!(needs_of(job).iter().any(|n| n == "changes"));
-    assert!(carries_a_non_gating_key(&gating_keys_of(
-        job,
-        "pull_request"
-    )));
-    for event in ["merge_group", "workflow_dispatch"] {
+    for event in ["pull_request", "merge_group", "workflow_dispatch"] {
         assert!(
             !carries_a_non_gating_key(&gating_keys_of(job, event)),
             "{workflow} jobs.{name} must gate {event}"
@@ -1292,9 +1290,8 @@ struct CallShape<'a> {
 /// here, one call at a time.
 ///
 /// `full` is the shape of the job, not of the called workflow: a call that
-/// is one of the full-profile jobs is skipped on a quick pull request and
-/// gates the merge queue, and a call that is conditional in neither still
-/// runs on both.
+/// is one of the path-gated jobs runs on every event that changes code, and
+/// a call conditional on neither runs on every event at all.
 fn assert_shared_call(document: &Yaml, shape: &CallShape) {
     let CallShape {
         name,
@@ -1310,7 +1307,7 @@ fn assert_shared_call(document: &Yaml, shape: &CallShape) {
         .and_then(|jobs| field(jobs, name))
         .unwrap_or_else(|| panic!("ci.yml has no jobs.{name}"));
     if full {
-        assert_call_for_full_profile(body, name, "ci.yml");
+        assert_call_for_path_gated_job(body, name, "ci.yml");
     } else {
         assert_call_unconditional(body, name, "ci.yml");
     }
@@ -1373,9 +1370,11 @@ fn assert_shared_call(document: &Yaml, shape: &CallShape) {
     );
 }
 
-/// The architecture and guest jobs are mandatory for full code runs,
-/// and absent from quick PR runs. Check both sides of that distinction.
-fn assert_full_profile_job(job: &Yaml, name: &str, workflow: &str) {
+/// The heavy jobs -- the tiers that need a tool, a fixture or a VM -- run
+/// for any change that is not documentation alone, on EVERY event a ready
+/// pull request included: the merge queue is too late to be the first run
+/// that sees a defect.
+fn assert_path_gated_job(job: &Yaml, name: &str, workflow: &str) {
     let keys = keys_of(job);
     assert!(
         !keys.iter().any(|k| k == "continue-on-error"),
@@ -1384,14 +1383,10 @@ fn assert_full_profile_job(job: &Yaml, name: &str, workflow: &str) {
     assert_eq!(
         field(job, "if").and_then(Yaml::as_str),
         Some(FULL_CODE_CONDITION),
-        "{workflow} jobs.{name} must run for full code changes"
+        "{workflow} jobs.{name} must run for every code change"
     );
     assert!(needs_of(job).iter().any(|n| n == "changes"));
-    assert!(carries_a_non_gating_key(&gating_keys_of(
-        job,
-        "pull_request"
-    )));
-    for event in ["merge_group", "workflow_dispatch"] {
+    for event in ["pull_request", "merge_group", "workflow_dispatch"] {
         assert!(
             !carries_a_non_gating_key(&gating_keys_of(job, event)),
             "{workflow} jobs.{name} must gate {event}"
@@ -1521,7 +1516,7 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
     // jobs.test — x86_64, where GitHub gives us KVM, so the oracles and
     // the kernel tests can run at all.
     let test = job(&document, "test", &path);
-    assert_full_profile_job(test, "test", "ci.yml");
+    assert_path_gated_job(test, "test", "ci.yml");
     // The runner comes from the job's gate, which must ask for x86_64 with KVM.
     assert_eq!(
         field(test, "runs-on").and_then(Yaml::as_str),
@@ -1603,7 +1598,7 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
     // check fails a call whose `core-ref`/`harness-ref` are not refs of the
     // sibling checkout, and `chore siblings` keeps none.
     let arm = job(&document, "test-arm64", &path);
-    assert_full_profile_job(arm, "test-arm64", "ci.yml");
+    assert_path_gated_job(arm, "test-arm64", "ci.yml");
     assert_eq!(
         field(arm, "runs-on").and_then(Yaml::as_str),
         Some("${{ needs.test-arm64-gate.outputs.runner }}"),
@@ -1719,7 +1714,8 @@ fn the_pr_gate_builds_fixtures_once_in_the_harness_vm_and_tests_both_architectur
     // (whose EXPECT_OVERFLOW_CHECKS handshake holds the overflow gate),
     // `chore lint` (fmt, clippy and core's ci-gate) and the shell tests.
     // `test:unit` is the shared workflow's own default, and naming all three
-    // keeps them in one job, which is what the quick profile runs.
+    // keeps them in one job, which is the one place every event runs them
+    // on x86_64.
     assert_shared_call(
         &document,
         &CallShape {
@@ -2824,9 +2820,11 @@ tasks:
     fn the_real_files_stop_gating_when_the_run_is_removed() {
         let workflow = real(&[".github", "workflows", "ci.yml"]);
         let chores = real(&["chores.yml"]);
-        // Keep the original mutations, and grade them against EACH full
-        // event rather than pretending full-only jobs run on a quick PR.
-        for event in ["merge_group", "workflow_dispatch"] {
+        // Grade the mutations against EVERY event that runs, the pull
+        // request included: it runs the same pipeline now, so a mutation
+        // that would leave the merge queue blind leaves the reviewed pull
+        // request blind too, which is the defect this PR removes.
+        for event in ["pull_request", "merge_group", "workflow_dispatch"] {
             let gating = |workflow: &str, chores: &str| {
                 super::checking_debug_runs_via_chore_for_event(workflow, chores, event)
             };
@@ -2849,10 +2847,6 @@ tasks:
                 no_unit_step, no_call_tier,
                 "test-arm64's `chore test:unit` must be removed too, or a second copy \
                  reaches the run and the case proves nothing"
-            );
-            assert!(
-                super::gating_checking_debug_runs_via_chore(&no_unit_step, &chores).is_empty(),
-                "the quick PR has no debug run once the unit call names no test:unit"
             );
             let via_chore_test = gating(&no_unit_step, &chores);
             // NON-EMPTY FIRST. `all` over an empty list is true, so this
@@ -3043,7 +3037,7 @@ jobs:
     /// merge queue; a call without that condition runs on both, and one that
     /// runs on neither gates nothing.
     #[test]
-    #[should_panic(expected = "must run for full code changes")]
+    #[should_panic(expected = "must run for every code change")]
     fn a_full_profile_call_without_its_condition_is_refused() {
         let body = concat!(
             "  test-arm64:\n",
@@ -3958,38 +3952,62 @@ fn profile_events_publish_the_plan_and_full_jobs_remain_required() {
             .output()
             .expect("bash must execute the CI planner")
     };
-    for (event, expected) in [
-        ("pull_request", "quick"),
-        ("merge_group", "full"),
-        ("workflow_dispatch", "full"),
-        ("push", "full"),
-        ("unknown-event", "full"),
+    // NO EVENT GETS LESS THAN THE FULL PIPELINE. A ready pull request
+    // runs every job the merge queue runs: a defect the queue finds has
+    // already been reviewed as green, by someone who could not have seen it.
+    for event in [
+        "pull_request",
+        "merge_group",
+        "workflow_dispatch",
+        "push",
+        "unknown-event",
     ] {
         let output = plan(&["profile", event]);
         assert!(output.status.success(), "planner failed for {event}");
-        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), expected);
-        let skipped = plan(&["skippable", expected, "true"]);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            "full",
+            "{event} must plan the full pipeline, not a subset of it"
+        );
+        let skipped = plan(&["skippable", "full", "true"]);
         assert!(skipped.status.success());
         assert_eq!(
             String::from_utf8(skipped.stdout).unwrap().trim(),
-            if expected == "quick" {
-                "test test-arm64 cli cli-windows-x86_64 cli-windows-arm64 guest-smoke"
-            } else {
-                ""
-            }
+            "",
+            "a code change must skip no tier on {event}: the event is never \
+             the reason a suite does not run"
         );
     }
+    // The ONE thing that skips a tier is the change's path answer: a diff
+    // of documentation alone cannot run a fixture or a VM suite. Both
+    // halves stay asserted, so dropping the skip entirely fails here too.
+    let docs = plan(&["skippable", "full", "false"]);
+    assert!(docs.status.success());
+    assert_eq!(
+        String::from_utf8(docs.stdout).unwrap().trim(),
+        "test test-arm64 guest-smoke",
+        "a documentation-only change must still skip the suites that need a \
+         fixture, a VM or an installed tool"
+    );
     for arguments in [
         vec!["profile", ""],
         vec!["skippable", "", "true"],
         vec!["skippable", "full", "maybe"],
+        vec!["skippable", "quick", "true"],
     ] {
         assert!(!plan(&arguments).status.success(), "invalid plan must fail");
     }
-    let quick = gating_commands_via_chore(&workflow, &chores);
+    // THE KERNEL TIER IS EVIDENCE ON EVERY EVENT THAT RUNS, the pull
+    // request included. It used to be reachable only from the merge queue
+    // and a manual dispatch, so the one comparison against the real
+    // in-kernel driver arrived after review.
+    let pull_request = gating_commands_via_chore(&workflow, &chores);
     assert!(
-        !quick.iter().any(|run| run.contains("test:kernel kernel")),
-        "quick PR must not be mistaken for independent kernel evidence"
+        pull_request
+            .iter()
+            .any(|run| run.contains("test:kernel kernel")),
+        "a ready pull request must run the kernel tier: the in-kernel \
+         driver is the only independent oracle for that read path"
     );
     for event in ["merge_group", "workflow_dispatch"] {
         assert!(
