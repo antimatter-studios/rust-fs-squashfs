@@ -225,6 +225,48 @@ jobs:
         if: always()
         run: scripts/job-memory.sh report 4096
 
+  # IS CARGO.LOCK BEHIND A RELEASE? The manifest asks for core as "0", so the
+  # version a build uses lives in Cargo.lock and nothing in the tree moves when
+  # core publishes: every test keeps passing against a release from weeks ago.
+  # This job reads the lockfile out loud, where there is cargo and a network,
+  # and names every package it is behind.
+  are-dependency-updated-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  are-dependency-updated:
+    name: are-dependency-updated
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: are-dependency-updated-gate
+    runs-on: ${{ needs.are-dependency-updated-gate.outputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
+      - name: C toolchain for the gated runner
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - name: Every dependency is the newest published release
+        run: bash scripts/check-dependencies.sh
+      # THE PEAK, EVEN WHEN THE JOB FAILED: the reading worth having is the
+      # one from the run that went wrong.
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
+
   unit-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: changes
@@ -645,7 +687,7 @@ jobs:
   ci-ok:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     name: ci-ok
-    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, ci-ok-gate]
+    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, are-dependency-updated-gate, are-dependency-updated, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
