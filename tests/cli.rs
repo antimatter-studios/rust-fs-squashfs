@@ -17,6 +17,7 @@ use crate::common::{
     self, assert_images_equal, basic_big_bin, basic_fixture_path, embed_at_offset, fixture_volume,
     image_volume_sized,
 };
+use fs_squashfs_test_support::ScratchDir;
 use std::process::Output;
 
 fn fixture() -> String {
@@ -25,8 +26,12 @@ fn fixture() -> String {
 
 /// `fs.squashfs <fixture> ARGS...`.
 fn on_fixture(args: &[&str]) -> Output {
+    run(fixture(), args)
+}
+
+fn run(image: impl AsRef<std::path::Path>, args: &[&str]) -> Output {
     tool("fs.squashfs")
-        .arg(fixture())
+        .arg(image.as_ref())
         .args(args)
         .output()
         .expect("spawn fs.squashfs")
@@ -219,6 +224,43 @@ fn every_verb_that_would_change_the_image_is_refused_as_read_only() {
     // A refused verb changed the image if the fixture no longer matches
     // the copy taken before.
     assert_images_equal(&basic_fixture_path(), before.path());
+}
+
+#[test]
+fn write_atomic_is_refused_before_opening_the_image() {
+    let scratch = ScratchDir::new("write-atomic");
+    let valid = scratch.join("valid.img");
+    std::fs::copy(basic_fixture_path(), &valid).unwrap();
+    let before_valid = common::snapshot_image(&valid);
+    let invalid = scratch.join("invalid.img");
+    std::fs::write(&invalid, b"not a filesystem image").unwrap();
+    let before_invalid = common::snapshot_image(&invalid);
+    let missing = scratch.join("missing.img");
+
+    for args in [
+        &["write", "--atomic", "/new"][..],
+        &["write", "--atomic", "--at", "0", "/new"],
+    ] {
+        for target in [&valid, &invalid, &missing] {
+            let err = refused(&run(target, args), 3);
+            assert!(
+                err.contains("SquashFS is read-only"),
+                "{} {args:?}: {err}",
+                target.display()
+            );
+        }
+        common::assert_images_equal(&valid, &before_valid);
+        common::assert_images_equal(&invalid, &before_invalid);
+        assert!(!missing.exists());
+    }
+}
+
+#[test]
+fn write_help_lists_atomic() {
+    let help = run(image_path("atomic-help"), &["write", "--help"]);
+    assert!(help.status.success(), "{}", stderr(&help));
+    let text = stdout(&help);
+    assert!(text.contains("--atomic"), "{text}");
 }
 
 // ---- --offset ------------------------------------------------------------

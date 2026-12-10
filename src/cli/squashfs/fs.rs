@@ -255,6 +255,12 @@ fn command() -> Cmd {
                     .value_name("BYTES")
                     .value_parser(value_parser!(u64))
                     .help("Position inside the file, not the filesystem's --offset in TARGET"),
+            )
+            .arg(
+                Arg::new("atomic")
+                    .long("atomic")
+                    .action(ArgAction::SetTrue)
+                    .help("Request atomic replacement (refused because SquashFS is read-only)"),
             ),
         )
         .subcommand(
