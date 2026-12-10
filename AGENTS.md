@@ -370,7 +370,8 @@ probe are gone. The one exception left is named and counted in
 
 ## The pin, and the red nightly
 
-This crate pins `rust-fs-core` at `v0.5.2` for `test_support::FileVolume` and
+This crate asks for `rust-fs-core` in the `0.5` range, checked out at
+`latest`, for `test_support::FileVolume` and
 the salvage conformance kit's `SourceDriver`, which keep every test's disk image
 on disk; before that for the three shared driver layers
 (`fs_core::layers`, with the `layers` feature), and before that for the shared recursive-listing

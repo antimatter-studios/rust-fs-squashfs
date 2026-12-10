@@ -20,8 +20,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 rust-fs-squashfs = { path = ".." }
-# The same exact version as ../Cargo.toml (tests/ci_profile.rs).
-rust-fs-core = "=0.5.2"
+# The same range as ../Cargo.toml (tests/ci_profile.rs).
+rust-fs-core = "0.5"
 
 [[bin]]
 name = "image"

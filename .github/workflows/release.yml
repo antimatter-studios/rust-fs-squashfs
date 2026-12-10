@@ -13,10 +13,11 @@ env:
   CARGO_TERM_COLOR: always
   # No FLTH_RESOURCE_PROFILE: this workflow boots no guest now -- the called
   # branch gate does, with the env ci.yml declares.
-  # Pinned tag of the sibling rust-fs-core checkout, which supplies the
-  # shared scripts. It names the same release as the exact rust-fs-core
-  # version in Cargo.toml; tests/ci_profile.rs fails if not.
-  FS_CORE_REF: v0.5.2
+  # The sibling rust-fs-core checkout, which supplies the shared
+  # scripts: `latest`, the tag a release moves by itself, and never a
+  # fixed tag or a commit. It follows the same tag as Cargo.toml's range;
+  # tests/ci_profile.rs fails if not.
+  FS_CORE_REF: main
 
 jobs:
   verify-tag-gate:
@@ -110,7 +111,7 @@ jobs:
       attestations: write
     uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@eb057d1ba40ddfd78007660ea58ecd24181627bd # v0.5.1
     with:
-      core-ref: v0.5.2
+      core-ref: main
       toolchain: 1.95.0
       # The Windows zips, windows-x86_64 and windows-arm64, beside the
       # tarballs: the tools as a Windows user gets them, tested on Windows
@@ -206,9 +207,9 @@ jobs:
         if: steps.already.outputs.published == 'false'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        # rust-fs-core is an exact registry version in Cargo.toml, so the
-        # published crate and its verify-build resolve the same release
-        # this tree was built and tested against.
+        # rust-fs-core is a crates.io version range in Cargo.toml, so the
+        # published crate and its verify-build resolve it from crates.io,
+        # as a consumer does, not from a checkout beside this tree.
         run: cargo publish
 
       # Nothing is attested on trust: the file is compared with the
