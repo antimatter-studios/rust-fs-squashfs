@@ -3851,12 +3851,12 @@ fn every_declaration_of_the_am_fs_core_pin_names_the_same_version() {
     assert!(
         !refs.is_empty(),
         "no ref names the rust-fs-core checkout, so nothing here could say \
-         `main`; a workflow that lost its FS_CORE_REF builds against whatever \
+         `latest`; a workflow that lost its FS_CORE_REF builds against whatever \
          is beside it, or fails before the first step"
     );
     let fixed: Vec<String> = refs
         .iter()
-        .filter(|(_, _, v)| v != "main")
+        .filter(|(_, _, v)| v != "latest")
         .map(|(file, spelling, v)| format!("{file}: {spelling} says {v}"))
         .collect();
     assert!(
