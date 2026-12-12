@@ -306,7 +306,7 @@ jobs:
     with:
       job: unit
       runner: ${{ needs.unit-gate.outputs.runner }}
-      core-ref: v0.5.1
+      core-ref: latest
       harness-ref: latest
       # A floor, never a pin: the job installs the newest chore and refuses
       # one older than this. chores.yml states the same number.
@@ -545,7 +545,7 @@ jobs:
     with:
       job: guest-smoke
       runner: ${{ needs.guest-smoke-gate.outputs.runner }}
-      core-ref: v0.5.1
+      core-ref: latest
       harness-ref: latest
       chore-version: "0.6.0"
       guest-smoke-command: bash scripts/guest-smoke.sh
@@ -899,7 +899,7 @@ jobs:
     with:
       job: semver
       runner: ${{ needs.semver-gate.outputs.runner }}
-      core-ref: v0.5.1
+      core-ref: latest
       harness-ref: latest
       chore-version: "0.6.0"
 

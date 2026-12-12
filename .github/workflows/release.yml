@@ -17,8 +17,7 @@ env:
   # scripts: `latest`, the tag a release moves by itself, and never a
   # fixed tag or a commit. It follows the same tag as Cargo.toml's range;
   # tests/ci_profile.rs fails if not.
-  FS_CORE_REF: main
-
+  FS_CORE_REF: latest
 jobs:
   verify-tag-gate:
     runs-on: antimatter-vps-gate
@@ -112,7 +111,7 @@ jobs:
       attestations: write
     uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@eb057d1ba40ddfd78007660ea58ecd24181627bd # v0.5.1
     with:
-      core-ref: main
+      core-ref: latest
       toolchain: 1.95.0
       # The Windows zips, windows-x86_64 and windows-arm64, beside the
       # tarballs: the tools as a Windows user gets them, tested on Windows
