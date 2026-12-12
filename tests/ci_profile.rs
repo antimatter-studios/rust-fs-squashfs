@@ -4755,3 +4755,29 @@ fn pull_request_workflows_skip_runner_allocation_for_drafts() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// THE GUEST-SMOKE COMMAND SIZES ITS OWN GUEST.
+///
+/// GitHub gives a called workflow its own `env:` and none of the caller's, so
+/// `ci.yml`'s `FLTH_RESOURCE_PROFILE: low` never reaches the harness behind
+/// `uses: .../driver-job.yml`. The harness picks `low` itself only while
+/// `FLTH_RESOURCE_PROFILE` is unset; a self-hosted runner that exports `high`
+/// for its own guests makes this 4096 MiB job ask for an 8 GiB guest, which
+/// the harness refuses before it starts. `scripts/guest-smoke.sh` is the one
+/// place the call runs this repository's own command, so the size this job
+/// needs is stated there, not in an `env:` the call cannot see.
+#[test]
+fn the_guest_smoke_command_sizes_its_guest_for_the_ci_job() {
+    let text = read_or_panic(&manifest_dir().join("scripts/guest-smoke.sh"));
+    let sized = text.lines().any(|line| {
+        let line = line.trim();
+        line.starts_with("export FLTH_RESOURCE_PROFILE=") && line.ends_with("low")
+    });
+    assert!(
+        sized,
+        "scripts/guest-smoke.sh does not export FLTH_RESOURCE_PROFILE=low: \
+         ci.yml's own `FLTH_RESOURCE_PROFILE` is not inherited by the called \
+         workflow, and a self-hosted runner set to `high` makes the job ask for \
+         a guest its 4096 MiB budget refuses"
+    );
+}
