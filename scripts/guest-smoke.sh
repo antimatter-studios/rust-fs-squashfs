@@ -12,6 +12,16 @@
 # and the log's tail, where the failed check names itself.
 set -euo pipefail
 
+# THE GUEST IS SIZED HERE, NOT IN ci.yml's `env:`. GitHub gives a called
+# workflow its own `env:` and none of the caller's, so `FLTH_RESOURCE_PROFILE:
+# low` at the top of ci.yml never reaches the harness behind
+# `uses: .../driver-job.yml`. The harness picks `low` itself only while this
+# is unset, and a self-hosted runner that exports `high` for its own guests
+# makes the 4096 MiB job ask for an 8 GiB guest, which the harness refuses
+# before it starts. This is the one place the call runs this repository's own
+# command, so the size this job can afford is stated here.
+export FLTH_RESOURCE_PROFILE=low
+
 HARNESS=../fs-linux-test-harness/scripts/vm.sh
 LOG=tmp/logs/guest-smoke.log
 
