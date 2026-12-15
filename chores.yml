@@ -135,7 +135,7 @@ chore_min_version: 0.6.0
 #               747 l /  37,605 B                      measured COLD in the
 #               377 tests                              guest (61 Compiling) on
 #                                                      CI run 39061629777, plus
-#                                                      room for vagrant's boot
+#                                                      room for guest boot
 #                                                      retries, which this
 #                                                      repository does not
 #                                                      control, and ~20%. Was
@@ -150,10 +150,13 @@ chore_min_version: 0.6.0
 #                                                      passes, so a new one is a
 #                                                      visible step. Was 11 l /
 #                                                      431 B before the docs
-#     scripts    32 l /   1,364 B     40 l /  2,000 B  measured on CI run
-#                                                      45076977700 with the
-#                                                      image-read guard (#250);
-#                                                      25% line headroom
+#     scripts    46 l /   2,044 B     46 l /  2,044 B  measured on CI run
+#                                                      49528170730 (#307, jobs
+#                                                      152486180432 and
+#                                                      152486194363). All
+#                                                      scripts passed. The new
+#                                                      guest engine guard adds
+#                                                      a header and a verdict.
 #
 #   A COLD BUILD ADDS 61 `Compiling` LINES, measured by `cargo clean` then the
 #   suite tier. It lands on whichever tier runs FIRST in a job, and on BOTH
@@ -233,8 +236,7 @@ vars:
   # v0.6.1: the VM-free suite runs no real `sync` on the host (harness #191), so
   # this repository's script guards over the stub engine stop flushing the
   # machine's disks, and suites can share one guest
-  # (harness #153). A macOS host now needs vagrant-notify-forwarder-christhomas
-  # 0.7.7 or newer, which `chore vm:host:check` says (harness #164).
+  # (harness #153).
   # v0.7.0: one shared guest per host and no machine-wide slot (harness #220,
   # #222). A run ends its own session and leaves the guest up for the next;
   # `vm:down` stops it when nobody is using it. A consumer's [vm] sizes are
@@ -669,7 +671,7 @@ tasks:
     cmds:
       - |
         set -eu
-        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:scripts scripts 40 2000 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:scripts scripts 46 2044 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"

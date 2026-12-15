@@ -126,6 +126,7 @@ permissions:
 env:
   CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
+  FLTH_ENGINE: qemu
   FLTH_RESOURCE_PROFILE: low
   # Declare profile-conditional jobs to core's static ci-gate contract.
   # This permits their scheduling conditions only: ci-ok still needs every
@@ -376,14 +377,8 @@ jobs:
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
+      - name: Set up KVM and QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        uses: actions/cache@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: chore tools
         run: chore tools
       # THE EVIDENCE, NOT THE CLAIM.
@@ -528,8 +523,9 @@ jobs:
     needs: [changes, guest-smoke-gate]
     # ONE CALL with `guest-smoke-command`: the harness guest boots and this
     # repository's guest tooling answers. Checkout, the chore install, the
-    # sibling check, upstream virtiofsd, the VM host, the Vagrant box, the
-    # tiers and the log artifact are the shared workflow's.
+    # sibling check, upstream virtiofsd, VM host setup and the log artifact
+    # are the shared workflow's. It must set FLTH_ENGINE=qemu for its guest
+    # jobs because GitHub Actions does not pass the caller's env to it.
     #
     # `scripts/guest-smoke.sh` is a command no chore task names, so the call
     # runs it INSTEAD of the `guest-smoke` tier; the script writes its own
@@ -541,7 +537,8 @@ jobs:
     # the caller's. `low` is the harness's own default on GitHub Actions, so
     # the guest the call boots is the guest this job booted, and
     # tests/ci_profile.rs holds this file's value there.
-    uses: antimatter-studios/rust-fs-core/.github/workflows/driver-job.yml@latest
+    # Use core's QEMU guest setup (#644) until its release moves latest.
+    uses: antimatter-studios/rust-fs-core/.github/workflows/driver-job.yml@75c7cd5974c4218868fde879ae4cca9c3ae322d2
     with:
       job: guest-smoke
       runner: ${{ needs.guest-smoke-gate.outputs.runner }}

@@ -66,6 +66,9 @@ start)
         echo "memory: no cgroup v2 memory figures at $dir; nothing is sampled"
         exit 0
     fi
+    # A previous sampler's PID would let start return before the new
+    # sampler publishes its own PID, leaving report to signal the old one.
+    rm -f -- "$state.pid" || exit 1
     echo "0 0 0 0" >"$state"
     # setsid: the sampler outlives this step and is stopped by `report` or,
     # failing that, by the runner when the job ends.
@@ -83,11 +86,15 @@ start)
             sleep "$interval"
         done
     ' job-memory "$dir" "$state" "$interval" </dev/null >/dev/null 2>&1 &
-    # The first sample is taken before this step ends.
+    # Wait for this sampler to publish the PID that report will signal.
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         [ -s "$state.pid" ] && break
         sleep 0.2
     done
+    if [ ! -s "$state.pid" ]; then
+        echo "memory: sampler did not publish its PID at $state.pid" >&2
+        exit 1
+    fi
     echo "memory: sampling $dir every ${interval} s"
     ;;
 report)
