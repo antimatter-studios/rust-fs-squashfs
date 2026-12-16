@@ -9,6 +9,213 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-15
+
+### Added
+
+- `fs.squashfs TARGET export --recursive PATH DEST` copies a directory tree
+  through rust-fs-core's shared tree transfer. Every item is reported as
+  completed, skipped, refused or failed, and a partial tree exits 1.
+  Existing directories are merged into, `--max-depth` bounds the walk, and
+  special files are skipped. A file whose data cannot be read fails alone
+  and is never published. `--preserve=links` recreates symlinks without
+  following them and keeps hard links; `--preserve=times` sets the stored
+  modification time, in whole seconds. `--verify` reads each staged file
+  back before publication, for single files too. All of it is checked
+  against the Linux kernel's mount and unsquashfs's extraction of trees 33
+  directories deep (#195).
+
+- `fs.squashfs TARGET export PATH DEST [--replace]` copies regular files through the shared bounded transfer, reports SHA-256, supports raw stdout and publishes local files only after a complete copy.
+
+- `data::file_map` lays out a regular file's blocks from its inode alone:
+  each full block stored, sparse, or in the tail fragment, with its extent.
+- `data::read_file_block` reads one block and says what it holds: its bytes
+  (and whether a compressed stream vouched for them), zeros the format
+  records for a sparse block, or why its bytes are unknown. A block that
+  cannot be read or decoded is missing, never zeros.
+- `Volume::file_blocks` and `Volume::read_file_block` do that on an image.
+
+- `fs.squashfs TARGET import SOURCE PATH [--replace]` refuses with exit 3 and the existing SquashFS read-only message before opening the image or source file or consuming stdin.
+
+- `indirect` reads the id, fragment, export and xattr id tables one metadata
+  block at a time. An entry is present when its block decoded and missing,
+  with the reason reported, when it did not, so a damaged block loses only
+  its own entries. Pointers outside the image, repeated pointers, an index
+  without room for its count and blocks too short for their entries are all
+  reported. `Volume::id_table`, `fragment_table`, `export_table` and
+  `xattr_id_table` read the image's tables that way.
+
+- `fs.squashfs ls --recursive` (`-R`) walks a tree in sorted depth-first order with finite depth and entry bounds, volume-absolute paths, symlink and directory-loop safety, and partial reports on failure.
+
+- `metatable::read_metablock` reads one metadata block on its own and says
+  what it holds: its decoded bytes, or a bad header, no compressor, a payload
+  that does not decode, or an unreadable range. It never fails on damage.
+- `metatable::walk_table` frames a metadata table block by block, carrying on
+  past a damaged block: a header in range is trusted only when the block after
+  it is whole, and a lost framing is found again at the next block that
+  decodes to a full 8 KiB. Every damaged block, every run of bytes that frames
+  into no block, and every short block before the last is reported.
+- `Volume::inode_table` and `Volume::directory_table` walk the image's two
+  metadata tables that way.
+
+- `Volume` opens an image on its superblock alone, so the superblock, the
+  device size, the compressor, the health of the image and its raw bytes are
+  available however damaged the rest is. `Volume::filesystem` is the strict
+  open of the same device.
+- `Superblock::decode` reads the 96 bytes without judging any field, and
+  `Superblock::faults` lists every field the strict open would refuse, each
+  with its byte offset and width, as a `SuperblockFault` that converts to the
+  strict error or to a `Damage` report.
+- `Damage`, `DamageKind` and `Severity` describe damage the way the family's
+  salvage convention does.
+
+- `fs.squashfs` recognises `rm`, `rmdir`, `mv`, `ln` (including `-s`), `truncate`, `mkdir --parents` (`-p`) and `write --at`. Every mutation refuses with exit 3 and the existing "SquashFS is read-only" message before opening the image or reading stdin; help, man pages and completions include the new forms.
+
+- `records::inode_at` decodes an inode out of a walked inode table, so an
+  inode is lost only when a block it spans is damaged or does not follow the
+  block before it. It returns an `InodeRecord`: the inode, a directory's
+  parent inode number, and the record's length.
+- `records::listing_at` decodes a directory listing out of a walked directory
+  table, keeping every entry before the first byte that cannot be read or
+  makes no sense, with the fault and where it is.
+- `dir::parse_listing_partial` keeps every entry before a fault in a listing,
+  and names the fault's offset.
+
+- `salvage::Salvage` holds the recovery verbs over a `Volume`, built once
+  from the walked inode and directory tables and the lookup tables.
+- `Salvage::find_candidates` finds every inode that decodes three ways and
+  merges them: a scan of the decoded inode table, which needs no reference to
+  an inode, the export table, and the directories reachable from the root.
+  Each candidate says how it was found; references that name a lost inode,
+  and inode table the scan passed over, are reported.
+- `Salvage::rebuild_tree` records every parent claim, from each listing that
+  names a candidate and each directory inode's own parent field, and leaves
+  orphans and conflicts as they are.
+- `Salvage::capabilities` reports deleted candidates, deleted extents and
+  cluster steps as unsupported: SquashFS deletes nothing and has no
+  allocation units.
+- `records::scan_inodes` finds inodes in a walked inode table without
+  references, finding the record boundary again after damage.
+
+- `Salvage::walk_extents` lists a file's stored extents in order, ending at a
+  block stored past the end of the image or a tail whose fragment is not in
+  the table.
+- `Salvage::report_damage` audits the superblock, both metadata tables, the
+  lookup tables, inode table the candidate scan passed over, references to
+  lost inodes and listings cut short, and with `check_data` every data and
+  fragment block.
+- `Salvage::read_extent` reads source bytes inside an extent.
+- `Salvage::materialize` writes a file or symlink from what survives and
+  reports the source of every range. A missing block is never passed off as
+  the file's: the output stops before it, or holds zeros the report names.
+
+- `fs.squashfs TARGET stat PATH` reports a path's inode, type, permissions,
+  owner, link count, size and modification time, plus a symlink's target or
+  a device's major and minor numbers. SquashFS layout metadata is nested
+  under `squashfs`. Unstored times, nanoseconds, allocation totals and
+  inapplicable layout fields are null. Paths retain their byte identity,
+  symlinks are reported without following them, and `--text` prints key/value
+  lines (#177).
+
+- `layers::SquashfsVolume` implements rust-fs-core's shared three layers:
+  `VolumeAPI` and `OpenVolume` (open strictly, or for salvage on a readable
+  superblock alone), `PrimitiveAPI` (the structures at known locations, and
+  the salvage adapter), and `FileAPI` over the strict reader.
+  `layers::SquashfsAdapter` implements `SalvageAdapter` over the crate's own
+  damage-tolerant primitives and salvage verbs, with compressed blocks as
+  encoded extents. Deleted candidates, deleted extents, cluster steps and
+  geometry hypotheses are reported unsupported. A fragment tail is a window
+  of its decoded fragment block.
+
+- `fs.squashfs` ships for Windows as well: a `windows-x86_64.zip` and a
+  `windows-arm64.zip` beside the tarballs, statically linked, with every
+  dotted name in each zip answering `--help` and `--version`. CI builds and
+  tests both zips on Windows before a release is tagged.
+
+- `fs.squashfs write` accepts `--atomic` and returns the SquashFS read-only error (exit 3).
+
+- `fs.squashfs TARGET xattr PATH [NAME]` lists extended attribute names and sizes, or reads a value as raw bytes to stdout or `-o FILE`, including byte names and out-of-line values.
+
+- **`docs/features.md`, a features page kept current by every pull request.**
+  Each feature's state, the release it shipped in, its tracking issue and the
+  test that checks it. The README's status table is a short summary pointing
+  to it.
+
+### Changed
+
+- rust-fs-core is pinned at 0.3.15, the release carrying the shared tree
+  transfer (#195).
+
+- The strict data read decodes through `data::decode_stored_block`, with the
+  same errors as before.
+
+- `fs.squashfs ls --recursive` takes its arguments, help, finite defaults and bound-reached errors from rust-fs-core's shared listing interface; the defaults, traversal and errors remain unchanged.
+- `fs.squashfs export --recursive` exits 5 instead of 1 when it left some items of a tree out but published others, through rust-fs-core 0.4.3; it still exits 1 when nothing was published.
+
+- The strict metadata read is built on `read_metablock`, with the same errors
+  as before.
+
+- `Superblock::parse` and `Superblock::validate_against_device` refuse on the
+  first of those faults, with the same errors as before.
+
+- The strict inode and listing parsers are the same code as the
+  damage-tolerant ones, refused on the first fault, with the same errors.
+
+- rust-fs-core is pinned at 0.5.1, with its `layers` feature.
+
+- **`fs.squashfs` reports a missing path with the `not_found` error kind
+  (#213).** `ls`, `ls -R`, `stat`, `read`, `export` and
+  `export --recursive` given a path that is not there, or one whose parent
+  is not there, still exit 1 and now carry `"kind": "not_found"` beside
+  `code` and `error` in the JSON error. A script can match that across
+  drivers, whatever the message says. A path through a regular file and a
+  damaged directory keep their plain failure.
+- **Built on rust-fs-core 0.4.2**, for `CliError::not_found`.
+
+- rust-fs-core is pinned at 0.5.2.
+
+- **The family's scripts run in place from rust-fs-core, and this repository
+  keeps no copy.** `scripts/core.sh` and `scripts/tier.sh` are gone; CI and
+  chores run `../rust-fs-core/scripts/NAME.sh` at the pinned version
+  (rust-fs-core 0.3.3, #212).
+- **A release's notes are its CHANGELOG section**, and a tag the CHANGELOG
+  does not describe stops before anything is published (rust-fs-core#209).
+
+### Deprecated
+
+- The earlier volume, file and salvage methods remain available for existing
+  callers, but now point to their rust-fs-core layer replacements.
+
+### Fixed
+
+- Shared salvage damage reports now include unreadable data and fragment
+  blocks while preserving recoverable files and metadata.
+
+- A SquashFS image whose XZ block footer names an oversized backward size is refused with a decoding error. Reading it panicked where overflow checks are on and computed a wrong size where they are off.
+
+- The job memory report stops its sampler on a runner where the sampler is still
+  in its `sleep`. The sampler is started under `setsid`, so its pid is also its
+  process group's, and a `SIGTERM` sent to the shell alone is handled only when
+  that `sleep` returns: the report sometimes left the sampler alive, and `chore
+  test:scripts` failed with "the sampler N outlived the report" on a pull request
+  that changed nothing in the sampler. The report now terms the process group, and
+  falls back to the process on its own where `setsid` made no new group.
+
+- Plain `chore lint` passes outside GitHub Actions: the pinned rust-fs-core ci-gate reads the workflow's own declaration of its profile-conditional jobs, and a shell guard holds the local run to it.
+
+- **`fs.squashfs read -o`, `xattr -o` and `export` no longer write over the image they read.** A destination that is the image, under its own name, through a symlink or hard link, or by another spelling of its path, is refused with exit 1 before anything is created. `-o` creates `FILE.partial` exclusively and stops when that name is taken, so a file, symlink or hard link already there is no longer emptied.
+
+- **`fs.squashfs read -o`, `xattr -o` and `export` refuse more destinations they must not replace.** On Windows a hard link to the image is recognised as the image: it was compared by its path, which is another. On Unix a named pipe, socket or device node is refused with exit 1 before anything is created, where it was replaced by the file.
+
+- **`chore staticlib` copies the archive from where cargo built it.** The task
+  read a fixed `target/` while cargo honoured `CARGO_TARGET_DIR` and
+  `build.target-dir`, so the copy failed after a good build, or shipped an old
+  archive left in `target/` without an error (#220).
+
+- **A transient HTTP 5xx from the chore release download no longer fails a CI
+  job.** `scripts/ci-install-chore.sh` retries both downloads up to five times
+  on any error; the checksum check still guards what was fetched.
+
 ## [0.4.0] — 2026-10-06
 
 ### Changed
@@ -303,6 +510,7 @@ pull request; a release gathers them into a section here.
 - Large-file read coverage across the block/fragment mix, plus stress and
   malformed-image tests.
 
+[0.5.0]: https://github.com/antimatter-studios/rust-fs-squashfs/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/antimatter-studios/rust-fs-squashfs/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/antimatter-studios/rust-fs-squashfs/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/antimatter-studios/rust-fs-squashfs/compare/v0.2.0...v0.3.0
