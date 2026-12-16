@@ -191,7 +191,8 @@ fn command() -> Cmd {
                 "import",
                 "fs.squashfs rootfs.sqfs import hostname /etc/hostname\n  \
                  fs.squashfs rootfs.sqfs import - /backup.tar < backup.tar\n  \
-                 fs.squashfs rootfs.sqfs import --replace hostname /etc/hostname",
+                 fs.squashfs rootfs.sqfs import --replace hostname /etc/hostname\n  \
+                 fs.squashfs rootfs.sqfs import --verify hostname /etc/hostname",
             )
             .long_about(
                 "Refused: SquashFS is read-only. Import answers exit 3 before opening \
@@ -210,6 +211,12 @@ fn command() -> Cmd {
                     .long("replace")
                     .action(ArgAction::SetTrue)
                     .help("Ask to replace PATH; SquashFS still refuses import"),
+            )
+            .arg(
+                Arg::new("verify")
+                    .long("verify")
+                    .action(ArgAction::SetTrue)
+                    .help("Ask to read the import back; SquashFS still refuses import"),
             ),
         )
         .subcommand(
