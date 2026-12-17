@@ -9,6 +9,19 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-17
+
+### Added
+
+- **A linux-arm64 tarball ships with every release.** Beside darwin-arm64 and
+  linux-x86_64, each release attaches `rust-fs-squashfs-<version>-linux-arm64.tar.gz`
+  with the same checksum and attestation. Its packaged tools answer `--version`
+  on an aarch64 host before the tarball is attached.
+
+### Fixed
+
+- `fs.squashfs IMAGE import --verify SOURCE PATH` is refused as read-only (exit 3) before the image or source is opened, as plain `import` is; before, `--verify` was a usage error (#309).
+
 ## [0.5.0] — 2026-12-15
 
 ### Added
@@ -510,6 +523,7 @@ pull request; a release gathers them into a section here.
 - Large-file read coverage across the block/fragment mix, plus stress and
   malformed-image tests.
 
+[0.6.0]: https://github.com/antimatter-studios/rust-fs-squashfs/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/antimatter-studios/rust-fs-squashfs/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/antimatter-studios/rust-fs-squashfs/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/antimatter-studios/rust-fs-squashfs/compare/v0.3.0...v0.3.1
