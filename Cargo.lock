@@ -428,6 +428,7 @@ dependencies = [
  "ruzstd",
  "saphyr",
  "serde",
+ "sha2",
  "tempfile",
 ]
 

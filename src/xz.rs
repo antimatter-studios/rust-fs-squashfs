@@ -251,7 +251,9 @@ fn decompress_with(stream: &[u8], max_out: usize, run_filter: bool) -> Result<Ve
             0x04 if crc64(&block).to_le_bytes() != stored_check => {
                 return Err(bad("xz: block CRC64 mismatch"));
             }
-            0x0A => return Err(bad("xz: SHA-256 checked blocks are not supported")),
+            0x0A if sha256(&block).as_slice() != stored_check => {
+                return Err(bad("xz: block SHA-256 mismatch"));
+            }
             _ => {}
         }
         out.extend_from_slice(&block);
@@ -360,6 +362,14 @@ fn crc32(data: &[u8]) -> u32 {
     let mut crc = flate2::Crc::new();
     crc.update(data);
     crc.sum()
+}
+
+/// SHA-256, the check id `0x0A` names.
+fn sha256(data: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.finalize().into()
 }
 
 /// CRC-64/XZ: ECMA-182, reflected.
