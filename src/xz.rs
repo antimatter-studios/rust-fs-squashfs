@@ -251,7 +251,9 @@ fn decompress_with(stream: &[u8], max_out: usize, run_filter: bool) -> Result<Ve
             0x04 if crc64(&block).to_le_bytes() != stored_check => {
                 return Err(bad("xz: block CRC64 mismatch"));
             }
-            0x0A => return Err(bad("xz: SHA-256 checked blocks are not supported")),
+            0x0A if sha256(&block).as_slice() != stored_check => {
+                return Err(bad("xz: block SHA-256 mismatch"));
+            }
             _ => {}
         }
         out.extend_from_slice(&block);
@@ -360,6 +362,14 @@ fn crc32(data: &[u8]) -> u32 {
     let mut crc = flate2::Crc::new();
     crc.update(data);
     crc.sum()
+}
+
+/// SHA-256, the check id `0x0A` names.
+fn sha256(data: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.finalize().into()
 }
 
 /// CRC-64/XZ: ECMA-182, reflected.
@@ -565,7 +575,7 @@ mod tests {
 
     /// Streams made by liblzma (Python's `lzma`) over bytes shaped for each
     /// converter, beside the bytes they were made from.
-    const FIXTURES: [(&str, &[u8], &[u8]); 8] = [
+    const FIXTURES: [(&str, &[u8], &[u8]); 9] = [
         (
             "x86",
             include_bytes!("../tests/fixtures/xz-bcj/x86.xz"),
@@ -574,6 +584,11 @@ mod tests {
         (
             "x86, CRC64",
             include_bytes!("../tests/fixtures/xz-bcj/x86-crc64.xz"),
+            include_bytes!("../tests/fixtures/xz-bcj/x86.bin"),
+        ),
+        (
+            "x86, SHA-256",
+            include_bytes!("../tests/fixtures/xz-bcj/x86-sha256.xz"),
             include_bytes!("../tests/fixtures/xz-bcj/x86.bin"),
         ),
         (
@@ -626,6 +641,21 @@ mod tests {
             assert_ne!(unconverted, plain, "{name}: the converter changed nothing");
             assert_eq!(decompress(stream, 1 << 20).expect(name), plain, "{name}");
         }
+    }
+
+    /// liblzma's SHA-256 checked stream decodes to its original bytes,
+    /// and a damaged SHA-256 check is refused rather than accepted.
+    #[test]
+    fn a_sha256_checked_stream_is_verified() {
+        let (_, stream, plain) = FIXTURES[2];
+        assert_eq!(decompress(stream, 1 << 20).expect("sha256"), plain);
+        let index = stream.len() - 12 - index_len(stream);
+        let mut damaged = stream.to_vec();
+        damaged[index - 1] ^= 0x01;
+        assert!(
+            decompress(&damaged, 1 << 20).is_err(),
+            "a damaged SHA-256 check was accepted"
+        );
     }
 
     /// A damaged payload fails the block check rather than reading as data.

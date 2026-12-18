@@ -104,6 +104,10 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # put a branch converter in the chain -- the LZMA2 payload via
 # `lzma_rs::lzma2_decompress` and the converter in src/xz.rs. Pure-Rust, MIT.
 lzma-rs = "0.3"
+# SHA-256 block check in xz container streams (check id 0x0A). Already in
+# the dependency graph through lzma-rs; declared here so src/xz.rs calls it
+# directly. Pure-Rust, MIT/Apache-2.0.
+sha2 = "0.10"
 # lz4 codec (compression id 5). SquashFS uses the LZ4 *block* format with
 # the uncompressed size known from block geometry; decoded via
 # `lz4_flex::block::decompress_into`. `default-features = false` +
