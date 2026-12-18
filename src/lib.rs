@@ -76,6 +76,9 @@ pub mod xattr;
 mod xz;
 
 // C ABI exports — surface defined in `include/fs_squashfs.h`.
+// Off by default, so a Rust crate depending on this one never compiles
+// core's `#[no_mangle]` symbols a second time (rust-fs-core#639, #641).
+#[cfg(feature = "ffi")]
 pub mod capi;
 
 pub use damage::{Damage, DamageKind, Severity};
