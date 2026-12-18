@@ -565,7 +565,7 @@ mod tests {
 
     /// Streams made by liblzma (Python's `lzma`) over bytes shaped for each
     /// converter, beside the bytes they were made from.
-    const FIXTURES: [(&str, &[u8], &[u8]); 8] = [
+    const FIXTURES: [(&str, &[u8], &[u8]); 9] = [
         (
             "x86",
             include_bytes!("../tests/fixtures/xz-bcj/x86.xz"),
@@ -574,6 +574,11 @@ mod tests {
         (
             "x86, CRC64",
             include_bytes!("../tests/fixtures/xz-bcj/x86-crc64.xz"),
+            include_bytes!("../tests/fixtures/xz-bcj/x86.bin"),
+        ),
+        (
+            "x86, SHA-256",
+            include_bytes!("../tests/fixtures/xz-bcj/x86-sha256.xz"),
             include_bytes!("../tests/fixtures/xz-bcj/x86.bin"),
         ),
         (
@@ -626,6 +631,21 @@ mod tests {
             assert_ne!(unconverted, plain, "{name}: the converter changed nothing");
             assert_eq!(decompress(stream, 1 << 20).expect(name), plain, "{name}");
         }
+    }
+
+    /// liblzma's SHA-256 checked stream decodes to its original bytes,
+    /// and a damaged SHA-256 check is refused rather than accepted.
+    #[test]
+    fn a_sha256_checked_stream_is_verified() {
+        let (_, stream, plain) = FIXTURES[2];
+        assert_eq!(decompress(stream, 1 << 20).expect("sha256"), plain);
+        let index = stream.len() - 12 - index_len(stream);
+        let mut damaged = stream.to_vec();
+        damaged[index - 1] ^= 0x01;
+        assert!(
+            decompress(&damaged, 1 << 20).is_err(),
+            "a damaged SHA-256 check was accepted"
+        );
     }
 
     /// A damaged payload fails the block check rather than reading as data.
