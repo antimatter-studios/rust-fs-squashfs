@@ -27,6 +27,7 @@ mod data_cache;
 mod data_kernel;
 mod device_oracle;
 mod export_oracle;
+mod ffi_is_opt_in;
 mod indirect;
 mod indirect_oracle;
 mod kernel_readback;
