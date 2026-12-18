@@ -3,8 +3,11 @@
 mod cli_support;
 mod common;
 
+#[cfg(feature = "ffi")]
 mod c_header_layout;
+#[cfg(feature = "ffi")]
 mod capi_basic;
+#[cfg(feature = "ffi")]
 mod capi_read;
 mod ci_profile;
 mod cli;
@@ -25,8 +28,11 @@ mod cli_xattr_kernel;
 mod data;
 mod data_cache;
 mod data_kernel;
+#[cfg(feature = "ffi")]
 mod device_oracle;
+#[cfg(feature = "ffi")]
 mod export_oracle;
+mod ffi_is_opt_in;
 mod indirect;
 mod indirect_oracle;
 mod kernel_readback;
@@ -35,10 +41,12 @@ mod layers_conformance;
 mod layers_kernel;
 mod meta_cache;
 mod metatable_oracle;
+#[cfg(feature = "ffi")]
 mod name_length_oracle;
 mod old_api_compat;
 mod oracle_compat;
 mod read_path_cost;
+#[cfg(feature = "ffi")]
 mod readlink_oracle;
 mod records;
 mod records_kernel;
@@ -54,4 +62,5 @@ mod stress;
 mod test_contract;
 mod volume;
 mod volume_kernel;
+#[cfg(feature = "ffi")]
 mod xattr_oracle;

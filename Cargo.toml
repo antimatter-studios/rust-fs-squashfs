@@ -64,6 +64,11 @@ licenses = ["LICENSE"]
 # completions -- is rust-fs-core's `cli` feature, turned on only here, so
 # the static library gains nothing. clap is MIT/Apache-2.0.
 cli = ["dep:clap", "rust-fs-core/cli"]
+# The C ABI: src/capi.rs and rust-fs-core's `ffi` module beneath it. Off by
+# default, so a Rust crate depending on this one never compiles a second
+# copy of core's `#[no_mangle]` symbols (rust-fs-core#639, #641).
+# `chore staticlib` and the test tiers ask for it by name.
+ffi = ["rust-fs-core/ffi"]
 
 [dependencies]
 # Block-device trait surface shared with the sister crates (qcow2 reader,
@@ -83,7 +88,9 @@ cli = ["dep:clap", "rust-fs-core/cli"]
 #
 # The range agrees with fuzz/Cargo.toml, and FS_CORE_REF in chores.yml,
 # release.yml and fuzz.yml is `latest`; tests/ci_profile.rs fails if not.
-rust-fs-core = { version = "0.5", features = ["layers"] }
+# The C API uses fs_core::ffi, which core 0.7 makes opt-in. This crate's
+# own `ffi` feature turns it on, never this line (#641).
+rust-fs-core = { version = "0.7", features = ["layers"] }
 # Serialization of the salvage evidence the shared layers exchange: the
 # candidate detail this crate defines. The same crate and features
 # rust-fs-core's `layers` uses. MIT/Apache-2.0.
@@ -131,7 +138,7 @@ clap = { version = "4.5", optional = true, default-features = false, features = 
 # The same rust-fs-core, with `test-support` for the suite: `FileVolume`, a
 # sparse image file opened as a `FileDevice`, so no test holds a disk image
 # in memory. Dev-only: the library a consumer links gains nothing from it.
-rust-fs-core = { version = "0.5", features = ["layers", "test-support"] }
+rust-fs-core = { version = "0.7", features = ["layers", "test-support"] }
 # The suite's one way in to a fixture, to a squashfs-tools oracle and to the
 # kernel, all of which live in the fs-linux-test-harness VM. Dev-only: it never
 # reaches a consumer of this crate.
@@ -150,6 +157,8 @@ tempfile = "3"
 # deprecated and wraps unsafe-libyaml. Dev-only: it never reaches a
 # consumer of this crate.
 saphyr = "0.0.12"
+# Reads this manifest in tests/ffi_is_opt_in.rs (rust-fs-core#641).
+toml = "1.1.5"
 
 [profile.release]
 lto = true

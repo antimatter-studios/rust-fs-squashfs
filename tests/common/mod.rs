@@ -518,6 +518,7 @@ pub fn basic_big_bin() -> Vec<u8> {
 /// Open the image file at `path` as an `FsCoreDevice` handle (read-only).
 /// The returned pointer is owned by the caller and must be freed with
 /// `fs_core::ffi::fs_core_device_close`.
+#[cfg(feature = "ffi")]
 pub fn fs_core_handle(path: &Path) -> *mut fs_core::ffi::FsCoreDevice {
     let dev: Arc<dyn BlockDevice> = Arc::new(
         FileDevice::open(path).unwrap_or_else(|e| panic!("open image {}: {e}", path.display())),

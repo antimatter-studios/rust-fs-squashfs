@@ -395,7 +395,7 @@ tasks:
       # rustup answers "up to date" without touching the network when it is.
       # It runs here rather than in the consumer because the triple is ours.
       - 'rustup target add {{.TRIPLE}}'
-      - 'cargo build --release --target {{.TRIPLE}}'
+      - 'cargo build --release --target {{.TRIPLE}} --features ffi'
       - 'mkdir -p "{{.OUT}}/include"'
       # From where cargo built it, which only cargo can say: ./target,
       # CARGO_TARGET_DIR (which may be relative), or build.target-dir in a
@@ -433,11 +433,21 @@ tasks:
       - cargo fmt --check
       # `--features cli`: the command-line tools' target requires it, and
       # clippy silently leaves out a target whose features are off.
-      - cargo clippy --locked --all-targets --features cli -- -D warnings
+      - cargo clippy --locked --all-targets --features cli,ffi -- -D warnings
+      - task: check:c-abi-symbols
 
   build:
     desc: Debug build
     cmds: ['cargo build']
+
+  check:c-abi-symbols:
+    desc: Every C function the headers declare is defined in the built debug library
+    cmds:
+      - cargo build --locked --lib --features ffi
+      # rust-fs-core's shared check is on main but not in its latest release
+      # yet; switch to ../rust-fs-core/scripts/check-c-abi-symbols.sh once it
+      # is released.
+      - 'bash scripts/check-ffi-symbols.sh "${CARGO_TARGET_DIR:-target}/debug/libfs_squashfs.a" include/fs_squashfs.h ../rust-fs-core/include/fs_core.h'
 
   tools:
     desc: "Install and verify what the HOST needs: python3, PyYAML, a C compiler, and the VM the oracle tools live in"
