@@ -68,6 +68,9 @@ edition = "2021"
 name = "$LIB"
 crate-type = ["staticlib"]
 
+[features]
+ffi = []
+
 [workspace]
 EOF
     printf '#[no_mangle]\npub extern "C" fn fs_squashfs_target_dir_probe() -> u32 { 220 }\n' > "$crate/src/lib.rs"

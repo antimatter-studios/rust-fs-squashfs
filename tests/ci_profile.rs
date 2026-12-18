@@ -2776,8 +2776,8 @@ tasks:
             .collect();
         assert_eq!(
             runs_cargo,
-            ["cargo test --features cli \"$@\" &"],
-            "{} no longer runs only `cargo test --features cli \"$@\"`, so \
+            ["cargo test --features cli,ffi \"$@\" &"],
+            "{} no longer runs only `cargo test --features cli,ffi \"$@\"`, so \
              checking_debug_runs must stop reading it as `cargo test`",
             super::TEST_WRAPPER
         );

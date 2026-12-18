@@ -18,6 +18,9 @@ name = "rust-fs-squashfs"
 version = "0.0.0"
 edition = "2021"
 
+[features]
+ffi = []
+
 [workspace]
 MANIFEST
 export STANDIN_CRATE="$crate"

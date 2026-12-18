@@ -444,7 +444,10 @@ tasks:
     desc: Every C function the headers declare is defined in the built debug library
     cmds:
       - cargo build --locked --lib --features ffi
-      - 'bash ../rust-fs-core/scripts/check-c-abi-symbols.sh "${CARGO_TARGET_DIR:-target}/debug/libfs_squashfs.a" include/fs_squashfs.h ../rust-fs-core/include/fs_core.h'
+      # rust-fs-core's shared check is on main but not in its latest release
+      # yet; switch to ../rust-fs-core/scripts/check-c-abi-symbols.sh once it
+      # is released.
+      - 'bash scripts/check-ffi-symbols.sh "${CARGO_TARGET_DIR:-target}/debug/libfs_squashfs.a" include/fs_squashfs.h ../rust-fs-core/include/fs_core.h'
 
   tools:
     desc: "Install and verify what the HOST needs: python3, PyYAML, a C compiler, and the VM the oracle tools live in"
