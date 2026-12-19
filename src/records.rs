@@ -408,3 +408,93 @@ pub fn scan_inodes(walk: &TableWalk, block_size: u32, inode_count: u32) -> Inode
     }
     scan
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metatable::{MetablockRead, MetablockState, TableWalk};
+    use std::sync::Arc;
+
+    /// An extended directory inode with `index_entries` inline index entries
+    /// followed by a basic file inode, in one decoded metadata block.
+    fn table_with_indexed_dir(index_entries: &[&[u8]]) -> (TableWalk, usize) {
+        let mut block = Vec::new();
+        // Extended directory header (40 bytes): i_count follows parent.
+        block.extend_from_slice(&crate::inode::TYPE_EXT_DIR.to_le_bytes());
+        block.extend_from_slice(&0o755u16.to_le_bytes());
+        block.extend_from_slice(&0u16.to_le_bytes());
+        block.extend_from_slice(&0u16.to_le_bytes());
+        block.extend_from_slice(&0u32.to_le_bytes());
+        block.extend_from_slice(&1u32.to_le_bytes()); // inode_number
+        block.extend_from_slice(&2u32.to_le_bytes()); // nlink
+        block.extend_from_slice(&27u32.to_le_bytes()); // file_size
+        block.extend_from_slice(&0u32.to_le_bytes()); // start_block
+        block.extend_from_slice(&3u32.to_le_bytes()); // parent
+        block.extend_from_slice(&(index_entries.len() as u16).to_le_bytes()); // i_count
+        block.extend_from_slice(&0u16.to_le_bytes()); // offset
+        block.extend_from_slice(&crate::xattr::SQUASHFS_INVALID_XATTR.to_le_bytes());
+        for (i, name) in index_entries.iter().enumerate() {
+            block.extend_from_slice(&(i as u32).to_le_bytes()); // index
+            block.extend_from_slice(&0u32.to_le_bytes()); // start_block
+            block.extend_from_slice(&((name.len() - 1) as u32).to_le_bytes()); // name_size
+            block.extend_from_slice(name);
+        }
+        let second_inode = block.len();
+        // A basic regular file inode with no data blocks.
+        block.extend_from_slice(&crate::inode::TYPE_BASIC_FILE.to_le_bytes());
+        block.extend_from_slice(&0o644u16.to_le_bytes());
+        block.extend_from_slice(&0u16.to_le_bytes());
+        block.extend_from_slice(&0u16.to_le_bytes());
+        block.extend_from_slice(&0u32.to_le_bytes());
+        block.extend_from_slice(&2u32.to_le_bytes()); // inode_number
+        block.extend_from_slice(&0u32.to_le_bytes()); // blocks_start
+        block.extend_from_slice(&crate::superblock::SQUASHFS_INVALID_FRAG.to_le_bytes());
+        block.extend_from_slice(&0u32.to_le_bytes()); // fragment_offset
+        block.extend_from_slice(&0u32.to_le_bytes()); // file_size
+
+        let stored = block.len();
+        let meta = MetablockRead {
+            offset: 0,
+            header: Some(0x8000 | stored as u16),
+            state: MetablockState::Decoded(Arc::new(block)),
+        };
+        let walk = TableWalk {
+            structure: "inode table",
+            start: 0,
+            end: stored as u64 + 2,
+            blocks: vec![meta],
+            gaps: Vec::new(),
+            short_blocks: Vec::new(),
+        };
+        (walk, second_inode)
+    }
+
+    #[test]
+    fn an_extended_directory_record_includes_its_inline_index_entries() {
+        let (walk, second) = table_with_indexed_dir(&[b"file0511"]);
+        let dir = inode_at(&walk, 0, 4096).expect("the extended directory decodes");
+        assert_eq!(
+            dir.len, second,
+            "the record length must include its inline index entries"
+        );
+        let next = inode_at(&walk, second as u64, 4096).expect("the following inode decodes");
+        assert_eq!(next.inode.inode_number, 2);
+    }
+
+    #[test]
+    fn the_scan_finds_the_inode_after_an_indexed_directory() {
+        let (walk, _) = table_with_indexed_dir(&[b"file0511", b"file1020", b"file1529"]);
+        let scan = scan_inodes(&walk, 4096, 2);
+        let numbers: Vec<u32> = scan
+            .inodes
+            .iter()
+            .map(|s| s.record.inode.inode_number)
+            .collect();
+        assert_eq!(numbers, [1, 2]);
+        assert!(
+            scan.skipped.is_empty(),
+            "the scan skipped {:?}",
+            scan.skipped
+        );
+    }
+}
