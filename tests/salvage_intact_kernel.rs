@@ -8,7 +8,8 @@
 //! same symlink target -- and salvage must place nothing the kernel does
 //! not list.
 
-use crate::common::{self, dir, file, pattern, symlink};
+use crate::common::{self, dir, file, pattern, symlink, Node};
+use fs_squashfs::records::inode_at;
 use fs_squashfs::salvage::{ClaimSource, Parent, Salvage};
 use fs_squashfs::salvage_read::MissingPolicy;
 use fs_squashfs::Volume;
@@ -125,4 +126,36 @@ fn every_path_the_kernel_lists_is_one_salvage_recovers_with_the_same_bytes() {
         );
         assert_eq!(ours, theirs, "[{comp}] salvage and the kernel");
     }
+}
+
+#[test]
+fn salvage_finds_every_inode_of_a_directory_with_inline_index_entries() {
+    let entries: Vec<(String, Node)> = (0..2000)
+        .map(|i| (format!("file-{i:05}.txt"), file(b"x\n")))
+        .collect();
+    let tree = Node::Dir(entries.into_iter().collect());
+    let art = common::build_with_mksquashfs("gzip", &tree);
+    let volume = Volume::open(art.device()).unwrap();
+    let block_size = volume.superblock().block_size;
+    let root_ref = volume.superblock().root_inode_ref;
+    let root =
+        inode_at(&volume.inode_table(), root_ref, block_size).expect("the root directory decodes");
+    assert!(
+        root.len > 40,
+        "the root directory record is {} bytes, with no inline index entries to scan past",
+        root.len
+    );
+    let salvage = Salvage::new(&volume);
+    let scan = salvage.find_candidates();
+    assert!(scan.unresolved.is_empty(), "{:?}", scan.unresolved);
+    assert!(
+        scan.skipped.is_empty(),
+        "the scan skipped {:?}",
+        scan.skipped
+    );
+    assert_eq!(
+        scan.candidates.len() as u32,
+        volume.superblock().inode_count,
+        "every inode in the image must be a candidate"
+    );
 }
