@@ -315,11 +315,23 @@ pub(crate) fn parse<C: RecordReader>(cur: &mut C, block_size: u32) -> Result<Ino
                 inode.file_size = cur.read_u32()? as u64;
                 inode.dir_start_block = cur.read_u32()?;
                 parent = Some(cur.read_u32()?);
-                let _index_count = cur.read_u16()?;
+                let index_count = cur.read_u16()?;
                 inode.dir_block_offset = cur.read_u16()?;
                 inode.xattr_index = cur.read_u32()?;
-                // Directory-index entries (fast-lookup hints) follow inline,
-                // but we do a linear scan of the listing, so they're ignored.
+                // Directory-index entries (fast-lookup hints) follow the
+                // header inline in the inode table, so the record's extent
+                // includes them even though we do a linear scan of the
+                // listing. Reading them also keeps a cursor on the next
+                // record for `InodeRecord::len`.
+                for _ in 0..index_count {
+                    let _index = cur.read_u32()?;
+                    let _start_block = cur.read_u32()?;
+                    let name_size = cur.read_u32()?;
+                    if name_size as usize >= crate::dir::SQUASHFS_NAME_LEN {
+                        return Err(Error::BadInode("directory index name too long"));
+                    }
+                    let _name = cur.read_exact(name_size as usize + 1)?;
+                }
             }
             TYPE_BASIC_FILE => {
                 inode.blocks_start = cur.read_u32()? as u64;
