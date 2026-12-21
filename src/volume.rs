@@ -10,6 +10,7 @@
 //! Read-only by type: a volume holds a [`BlockRead`] and nothing in this
 //! crate can write.
 
+use crate::compressor_options::{self, CompressorOptions, CompressorOptionsRead};
 use crate::damage::Damage;
 use crate::data::{self, BlockContent, DataContext, FileBlock};
 use crate::decompress::Compressor;
@@ -127,6 +128,21 @@ impl<'d> Volume<'d> {
     /// The image's compressor, or `None` when the id names none.
     pub fn compressor(&self) -> Option<Compressor> {
         self.sb.compressor().ok()
+    }
+
+    /// The compressor options metadata block after the superblock.
+    ///
+    /// The flag being clear reports no options and no fault. When it is
+    /// set the options are parsed for the image's compressor, or a
+    /// damaged, truncated, wrong-length or wrong-compressor block is
+    /// reported as a fault at its bytes without closing the volume.
+    pub fn compressor_options(&self) -> CompressorOptionsRead {
+        compressor_options::read(&*self.dev, &self.sb)
+    }
+
+    /// The parsed compressor options, or the fault's refusal.
+    pub fn compressor_options_result(&self) -> Result<Option<CompressorOptions>> {
+        self.compressor_options().into_result()
     }
 
     /// Every superblock fault, in the order the strict open meets them.

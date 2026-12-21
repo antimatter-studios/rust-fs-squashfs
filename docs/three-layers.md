@@ -79,10 +79,49 @@ Where the strict reader stops on damage, measured from the code:
 |---|---|---|
 | Open | `Filesystem::open` | Unchanged for healthy images. A volume handle that opens on the superblock alone, so raw access works when the strict open fails. |
 | Superblock | `Filesystem::sb` (strict parse) | The raw superblock with a finding per field the strict parse would refuse. |
-| Compression | `Filesystem::compressor`, `Compressor::name` | Unchanged, plus the compressor options block when the `COMPRESSOR_OPTIONS` flag is set. |
+| Compression | `Filesystem::compressor`, `Compressor::name` | Implemented: `Volume::compressor_options` (and `Filesystem::compressor_options`, `SquashfsVolume::compressor_options`) reads the options metadata block at byte 96 when the `COMPRESSOR_OPTIONS` flag is set; described below. |
 | Geometry | superblock fields | Block size, `bytes_used`, device size, and each table's start and bound. |
 | Health | none | A summary over the primitive findings: which tables read, how many metadata and data blocks failed, and whether the strict open would succeed. |
 | Raw reads | none | Bounded reads of source bytes by offset, which work without any valid structure. |
+
+### Compressor options
+
+When the superblock's `COMPRESSOR_OPTIONS` flag (`0x0400`) is clear the
+options are absent, not an error: `Volume::compressor_options` returns
+`CompressorOptionsRead { options: None, fault: None }` and
+`fs.squashfs get squashfs.compressor_options` is `null`. Byte 96 is then
+whatever comes next in the image and is not read as an options block.
+
+When the flag is set, one metadata block starts at byte 96: a 2-byte
+metadata header (bit `0x8000` set means stored uncompressed, the low 15
+bits are the stored length, which must be 1..=8192), then the payload.
+The strict `Filesystem::open` and `SquashfsVolume::open` refuse a damaged
+block with `Error::BadSuperblock` naming the compressor options fault;
+`Volume::open` still opens for raw reads and `Volume::compressor_options`
+returns the fault in `CompressorOptionsRead { options: None, fault:
+Some(CompressorOptionsFault) }`. A fault carries `offset`, `length`,
+`reason` and `detail`; `fault.damage()` is a `Damage` with structure
+`"compressor options"`, kind `Malformed`, severity `Error`, and the byte
+range of the damaged header (`96..98`) or payload (`98..98+len`).
+
+`Volume::compressor_options_result() -> Result<Option<CompressorOptions>>`
+and `SquashfsVolume::compressor_options() -> Result<Option<CompressorOptions>,
+LayerError>` give the strict answer, and `Filesystem::compressor_options()
+-> Option<&CompressorOptions>` returns what the accepted strict open
+parsed. `CompressorOptions` has one variant per compressor, whose fields are:
+
+| Compressor | Variant | Rust fields | `fs.squashfs get` JSON fields | Payload |
+|---|---|---|---|---|
+| gzip | `CompressorOptions::Gzip(GzipOptions)` | `compression_level`, `window_size`, `strategy_mask`, `strategies` | same names, plus `compressor: "gzip"` | 8 bytes: level `u32`, window `u16`, strategy mask `u16`; strategies are `default`, `filtered`, `huffman_only`, `run_length_encoded`, `fixed` |
+| xz | `CompressorOptions::Xz(XzOptions)` | `dictionary_size`, `filter_mask`, `filters` | same names, plus `compressor: "xz"` | 8 bytes: dictionary `u32`, BCJ filter mask `u32`; filters are `x86`, `powerpc`, `ia64`, `arm`, `armthumb`, `sparc`, `arm64`, `riscv` |
+| lzo | `CompressorOptions::Lzo(LzoOptions)` | `algorithm`, `algorithm_id`, `compression_level` | same names, plus `compressor: "lzo"` | 8 bytes: algorithm `u32`, level `u32`; algorithms are `lzo1x_1`, `lzo1x_1_11`, `lzo1x_1_12`, `lzo1x_1_15`, `lzo1x_999` |
+| zstd | `CompressorOptions::Zstd(ZstdOptions)` | `compression_level` | same name, plus `compressor: "zstd"` | 4 bytes: level `u32` |
+| lz4 | `CompressorOptions::Lz4(Lz4Options)` | `version`, `flags`, `high_compression` | same names, plus `compressor: "lz4"` | 8 bytes: version `u32`, flags `u32` (bit 0 is high compression) |
+| lzma | none: flag set is a fault | | `compressor_options: null` when the flag is clear | no options structure exists |
+
+The JSON value of `squashfs.compressor_options` inside `fs.squashfs get`
+is `null` when the flag is clear, otherwise an object with `compressor`
+and the fields above; `strategies` and `filters` are arrays of names.
 
 ## PrimitiveAPI
 

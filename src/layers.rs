@@ -20,6 +20,7 @@
 //! [`SquashfsDetail`] -- which [`SquashfsAdapter`] returns from
 //! `SalvageAdapter::candidate_id`.
 
+use crate::compressor_options::CompressorOptions;
 use crate::damage::{Damage as OurDamage, DamageKind as OurKind, Severity as OurSeverity};
 use crate::data::{BlockSource, FileBlock};
 use crate::decompress::{self, Compressor};
@@ -151,6 +152,12 @@ impl SquashfsVolume {
         &self.volume
     }
 
+    /// The parsed compressor options block, absent when the
+    /// `COMPRESSOR_OPTIONS` flag is clear, or the fault's refusal.
+    pub fn compressor_options(&self) -> Result<Option<CompressorOptions>, LayerError> {
+        self.volume.compressor_options_result().map_err(Into::into)
+    }
+
     fn files(&self) -> Result<&Filesystem, LayerError> {
         self.files
             .as_ref()
@@ -241,6 +248,7 @@ impl VolumeAPI for SquashfsVolume {
             .iter()
             .map(|f| shared_damage(&f.damage()))
             .collect();
+        findings.extend(v.compressor_options().damage().iter().map(shared_damage));
         if v.superblock().header_faults().is_empty() {
             let mut tables = vec![v.id_table(), v.fragment_table()];
             tables.extend(v.export_table());
