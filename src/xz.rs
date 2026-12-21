@@ -782,4 +782,257 @@ mod tests {
         lzma_rs::xz_compress(&mut std::io::BufReader::new(&b"plain"[..]), &mut stream).unwrap();
         assert!(!has_filters(&stream));
     }
+
+    /// The newest XZ Utils available at run time, built once per test
+    /// process under `tmp/xz-newest/<version>`, and its version line.
+    fn newest_xz() -> &'static (std::path::PathBuf, String) {
+        static NEWEST: std::sync::OnceLock<(std::path::PathBuf, String)> =
+            std::sync::OnceLock::new();
+        NEWEST.get_or_init(|| {
+            use std::process::Command;
+            let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            let tags = Command::new("git")
+                .args([
+                    "ls-remote",
+                    "--tags",
+                    "--refs",
+                    "https://github.com/tukaani-project/xz.git",
+                    "v*",
+                ])
+                .output()
+                .expect("git is needed to resolve the newest XZ Utils release");
+            assert!(
+                tags.status.success(),
+                "git ls-remote xz failed: {}",
+                String::from_utf8_lossy(&tags.stderr)
+            );
+            let version = String::from_utf8_lossy(&tags.stdout)
+                .lines()
+                .filter_map(|line| line.split_whitespace().nth(1))
+                .filter_map(|tag| tag.strip_prefix("refs/tags/v"))
+                .filter(|v| v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+                .filter(|v| v.split('.').count() == 3)
+                .max_by_key(|v| {
+                    let mut parts = v.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+                    (
+                        parts.next().unwrap_or(0),
+                        parts.next().unwrap_or(0),
+                        parts.next().unwrap_or(0),
+                    )
+                })
+                .expect("no XZ Utils release tag was found")
+                .to_string();
+            let root = repo.join("tmp/xz-newest").join(&version);
+            let src = root.join(format!("xz-{version}"));
+            let binary = src.join("src/xz/xz");
+            if !binary.is_file() {
+                std::fs::create_dir_all(&root).expect("make xz build directory");
+                let tarball = root.join(format!("xz-{version}.tar.xz"));
+                let url = format!(
+                    "https://github.com/tukaani-project/xz/releases/download/v{version}/xz-{version}.tar.xz"
+                );
+                let out = Command::new("curl")
+                    .args(["-fsSL", "--retry", "3", "-o"])
+                    .arg(&tarball)
+                    .arg(&url)
+                    .output()
+                    .expect("curl is needed to fetch the newest XZ Utils release");
+                assert!(
+                    out.status.success(),
+                    "curl {url} failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let out = Command::new("tar")
+                    .args(["-xJf"])
+                    .arg(&tarball)
+                    .arg("-C")
+                    .arg(&root)
+                    .output()
+                    .expect("tar is needed to unpack XZ Utils");
+                assert!(
+                    out.status.success(),
+                    "tar xz failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let out = Command::new("./configure")
+                    .current_dir(&src)
+                    .args([
+                        "--disable-shared",
+                        "--disable-nls",
+                        "--disable-doc",
+                        "--disable-scripts",
+                        "--disable-lzma-links",
+                        "--disable-xzdec",
+                        "--disable-lzmadec",
+                        "--disable-lzmainfo",
+                    ])
+                    .output()
+                    .expect("configure XZ Utils");
+                assert!(
+                    out.status.success(),
+                    "xz configure failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let out = Command::new("make")
+                    .current_dir(&src)
+                    .args(["-j2"])
+                    .output()
+                    .expect("build XZ Utils");
+                assert!(
+                    out.status.success(),
+                    "xz make failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+            let path = binary.parent().unwrap().to_path_buf();
+            let out = Command::new("xz")
+                .env("PATH", {
+                    let old = std::env::var_os("PATH").unwrap_or_default();
+                    let mut joined = std::ffi::OsString::from(&path);
+                    joined.push(":");
+                    joined.push(old);
+                    joined
+                })
+                .arg("--version")
+                .output()
+                .expect("the newly built xz must run");
+            assert!(out.status.success(), "new xz --version failed");
+            let line = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .unwrap_or("unknown xz")
+                .to_string();
+            assert!(
+                line.contains(&format!(" {version}")),
+                "the xz built reports {line:?}, expected {version}"
+            );
+            (path, line)
+        })
+    }
+
+    /// A stream written by the newest xz available at run time, and the
+    /// xz version that wrote it.
+    fn xz_stream(plain: &[u8], filter: &str, start: Option<u32>) -> (Vec<u8>, String) {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let (bin, version) = newest_xz();
+        let path = {
+            let old = std::env::var_os("PATH").unwrap_or_default();
+            let mut joined = std::ffi::OsString::from(bin);
+            joined.push(":");
+            joined.push(old);
+            joined
+        };
+        let version = version.clone();
+        let mut option = format!("--{filter}");
+        if let Some(start) = start {
+            option.push_str(&format!("=start={start}"));
+        }
+        let mut child = Command::new("xz")
+            .env("PATH", &path)
+            .args(["--format=xz", &option, "--lzma2=preset=0", "-c"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn xz");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(plain)
+            .expect("write xz input");
+        let out = child.wait_with_output().expect("wait for xz");
+        assert!(
+            out.status.success(),
+            "xz {option} ({version}) failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.stdout, version)
+    }
+
+    /// `plain` shaped for each converter: branch instructions whose relative
+    /// targets differ from block to block, so the filter changes the bytes.
+    fn branch_payload(filter: &str) -> Vec<u8> {
+        let mut plain = vec![0u8; 4096];
+        for (i, chunk) in plain.chunks_exact_mut(4).enumerate() {
+            let word: u32 = match filter {
+                "arm64" => {
+                    if i % 2 == 0 {
+                        0x9400_0004 | ((i as u32 & 0xFF) << 2)
+                    } else {
+                        0x9000_0000 | ((i as u32 & 0x1F) << 29) | (((i as u32) & 0x7F) << 5)
+                    }
+                }
+                "riscv" => {
+                    // JAL x1/x5 with an even relative offset.
+                    0x0000_00EF
+                        | (((i as u32) & 0x3FF) << 21)
+                        | (((i as u32) & 1) << 7)
+                        | (((i as u32) & 1) << 9)
+                }
+                other => panic!("unexpected filter {other}"),
+            };
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        plain
+    }
+
+    /// ARM64 and RISC-V streams written by the newest xz available at run
+    /// time decode to the original bytes, with their start offset honoured.
+    #[test]
+    fn arm64_and_riscv_bcj_filters_decode_xz_output() {
+        for filter in ["arm64", "riscv"] {
+            let plain = branch_payload(filter);
+            for start in [None, Some(4096)] {
+                let (stream, version) = xz_stream(&plain, filter, start);
+                assert!(
+                    has_filters(&stream),
+                    "{filter} ({version}): fixture carries no filter"
+                );
+                let unconverted = decompress_with(&stream, 1 << 20, false)
+                    .unwrap_or_else(|e| panic!("{filter} ({version}): {e:?}"));
+                assert_ne!(
+                    unconverted, plain,
+                    "{filter} ({version}): the converter changed nothing"
+                );
+                assert_eq!(
+                    decompress(&stream, 1 << 20)
+                        .unwrap_or_else(|e| panic!("{filter} ({version}): {e:?}")),
+                    plain,
+                    "{filter} ({version}): decode"
+                );
+                assert!(
+                    decompress(&stream, plain.len() - 1).is_err(),
+                    "{filter} ({version}): max_out was not enforced"
+                );
+                let mut damaged = stream.clone();
+                let at = damaged.len() / 2;
+                damaged[at] ^= 0x01;
+                assert!(
+                    decompress(&damaged, 1 << 20).is_err(),
+                    "{filter} ({version}): a damaged filtered block was accepted"
+                );
+            }
+        }
+    }
+
+    /// Malformed ARM64 and RISC-V filter property lengths are refused,
+    /// without panicking.
+    #[test]
+    fn malformed_bcj_property_lengths_are_refused() {
+        for filter in ["arm64", "riscv"] {
+            let plain = branch_payload(filter);
+            let (stream, version) = xz_stream(&plain, filter, None);
+            let fixed = with_block_header(&stream, |_| {});
+            assert_eq!(decompress(&fixed, 1 << 20).expect(filter), plain);
+            for length in [1u8, 2, 3, 5, 0xFF] {
+                let bad = with_block_header(&stream, |h| h[3] = length);
+                assert!(
+                    decompress(&bad, 1 << 20).is_err(),
+                    "{filter} ({version}): a {length}-byte property length was accepted"
+                );
+            }
+        }
+    }
 }
