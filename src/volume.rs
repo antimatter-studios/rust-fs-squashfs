@@ -10,9 +10,7 @@
 //! Read-only by type: a volume holds a [`BlockRead`] and nothing in this
 //! crate can write.
 
-use crate::compressor_options::{
-    self, CompressorOptions, CompressorOptionsFault, CompressorOptionsRead,
-};
+use crate::compressor_options::{self, CompressorOptions, CompressorOptionsRead};
 use crate::damage::Damage;
 use crate::data::{self, BlockContent, DataContext, FileBlock};
 use crate::decompress::Compressor;
@@ -57,9 +55,6 @@ pub struct Volume<'d> {
 pub struct VolumeHealth {
     /// Every superblock fault, in the order the strict open meets them.
     pub superblock: Vec<SuperblockFault>,
-    /// The compressor options fault, or `None` when the block is absent
-    /// or holds.
-    pub compressor_options: Option<CompressorOptionsFault>,
     /// Why the strict open refuses the image, or `None` when it opens.
     pub refusal: Option<Error>,
 }
@@ -70,20 +65,12 @@ impl VolumeHealth {
         self.refusal.is_none()
     }
 
-    /// Every fault as damage: the superblock's and the compressor
-    /// options block's.
+    /// The superblock faults as damage.
     pub fn damage(&self) -> Vec<Damage> {
-        let mut out: Vec<Damage> = self
-            .superblock
+        self.superblock
             .iter()
             .map(SuperblockFault::damage)
-            .collect();
-        out.extend(
-            self.compressor_options
-                .iter()
-                .map(CompressorOptionsFault::damage),
-        );
-        out
+            .collect()
     }
 }
 
@@ -172,7 +159,6 @@ impl<'d> Volume<'d> {
     pub fn health(&self) -> VolumeHealth {
         VolumeHealth {
             superblock: self.superblock_faults(),
-            compressor_options: self.compressor_options().fault,
             refusal: self.filesystem().err(),
         }
     }

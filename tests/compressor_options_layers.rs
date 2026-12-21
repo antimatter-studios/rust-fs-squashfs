@@ -92,11 +92,6 @@ fn the_volume_and_shared_layers_expose_the_parsed_options_and_their_damage() {
     assert_eq!(volume.read_raw(0, &mut magic).unwrap(), 4);
     assert_eq!(&magic, b"hsqs");
     assert!(!volume.health().opens());
-    assert!(volume
-        .health()
-        .damage()
-        .iter()
-        .any(|d| d.structure == "compressor options" && d.offset == 98 && d.length == 8));
     assert!(fs_squashfs::Filesystem::open(damaged.read_only()).is_err());
     assert!(SharedVolume::open(damaged.read_only()).is_err());
     let salvage = SharedVolume::open_for_salvage(damaged.read_only()).expect("open for salvage");
