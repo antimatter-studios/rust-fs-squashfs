@@ -55,6 +55,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod compressor_options;
 pub mod damage;
 pub mod data;
 pub mod decompress;
@@ -81,6 +82,10 @@ mod xz;
 #[cfg(feature = "ffi")]
 pub mod capi;
 
+pub use compressor_options::{
+    CompressorOptions, CompressorOptionsFault, CompressorOptionsRead, GzipOptions, Lz4Options,
+    LzoOptions, XzOptions, ZstdOptions,
+};
 pub use damage::{Damage, DamageKind, Severity};
 pub use decompress::Compressor;
 pub use dir::{DirEntry, Listing, ListingFault};

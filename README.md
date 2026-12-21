@@ -37,6 +37,8 @@ checks it. Every pull request that changes behaviour updates it.
 - `damage` — damage as the primitives report it (kind, severity, byte range)
 - `superblock` — decode the 96-byte superblock, every fault in it at its bytes,
   and the strict parse + validate built on those
+- `compressor_options` — the options metadata block after the superblock when
+  `COMPRESSOR_OPTIONS` is set, with its fields, validation and faults
 - `decompress` — codec dispatch (gzip / xz / lz4 / zstd / lzo, plus legacy lzma
   best-effort, all pure-Rust). LZO1X is decoded by the separate
   [`rust-lzo1x`](https://crates.io/crates/rust-lzo1x) crate, a clean-room decoder

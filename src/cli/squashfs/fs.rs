@@ -22,7 +22,7 @@ use clap::{value_parser, Arg, ArgAction, ArgMatches, Command as Cmd};
 use fs_core::cli::listing::{bound_reached, recursive_args, ListBounds};
 use fs_core::cli::{transfer, CliError, Json, Outcome, Tool};
 use fs_core::{BlockRead, FileDevice, OwnedSlice};
-use fs_squashfs::{FileType, Filesystem, Inode};
+use fs_squashfs::{CompressorOptions, FileType, Filesystem, Inode};
 
 pub const TOOL: Tool = Tool {
     name: "fs.squashfs",
@@ -1313,9 +1313,54 @@ pub fn envelope(fs: &Filesystem) -> Json {
                 ("mkfs_time", Json::from(sb.modification_time)),
                 ("flags", flag_names(sb.flags)),
                 ("exportable", Json::from(fs.is_exportable())),
+                (
+                    "compressor_options",
+                    compressor_options_json(fs.compressor_options()),
+                ),
             ]),
         ),
     ])
+}
+
+fn names(names: &[&'static str]) -> Json {
+    Json::Arr(names.iter().map(|n| Json::from(*n)).collect())
+}
+
+fn compressor_options_json(options: Option<&CompressorOptions>) -> Json {
+    let Some(options) = options else {
+        return Json::Null;
+    };
+    match options {
+        CompressorOptions::Gzip(o) => Json::object([
+            ("compressor", Json::from("gzip")),
+            ("compression_level", Json::from(o.compression_level)),
+            ("window_size", Json::from(o.window_size)),
+            ("strategy_mask", Json::from(o.strategy_mask)),
+            ("strategies", names(&o.strategies)),
+        ]),
+        CompressorOptions::Lzo(o) => Json::object([
+            ("compressor", Json::from("lzo")),
+            ("algorithm", Json::from(o.algorithm)),
+            ("algorithm_id", Json::from(o.algorithm_id)),
+            ("compression_level", Json::from(o.compression_level)),
+        ]),
+        CompressorOptions::Lz4(o) => Json::object([
+            ("compressor", Json::from("lz4")),
+            ("version", Json::from(o.version)),
+            ("flags", Json::from(o.flags)),
+            ("high_compression", Json::from(o.high_compression)),
+        ]),
+        CompressorOptions::Xz(o) => Json::object([
+            ("compressor", Json::from("xz")),
+            ("dictionary_size", Json::from(o.dictionary_size)),
+            ("filter_mask", Json::from(o.filter_mask)),
+            ("filters", names(&o.filters)),
+        ]),
+        CompressorOptions::Zstd(o) => Json::object([
+            ("compressor", Json::from("zstd")),
+            ("compression_level", Json::from(o.compression_level)),
+        ]),
+    }
 }
 
 fn get(fs: &Filesystem, key: Option<&str>) -> Result<Outcome, CliError> {

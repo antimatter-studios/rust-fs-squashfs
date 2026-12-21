@@ -2,6 +2,8 @@
 
 mod cli_support;
 mod common;
+mod compressor_options;
+mod compressor_options_layers;
 
 #[cfg(feature = "ffi")]
 mod c_header_layout;

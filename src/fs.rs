@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use lru::LruCache;
 
+use crate::compressor_options::{self, CompressorOptions};
 use crate::decompress::Compressor;
 use crate::dir::{self, DirEntry};
 use crate::error::{Error, Result};
@@ -186,6 +187,9 @@ pub struct Filesystem {
     dev: Arc<dyn BlockRead>,
     pub sb: Superblock,
     comp: Compressor,
+    /// The parsed compressor options block, or `None` when the
+    /// `COMPRESSOR_OPTIONS` flag is clear.
+    compressor_options: Option<CompressorOptions>,
     /// uid/gid id table — inode `uid_idx` / `gid_idx` index into this.
     id_table: Vec<u32>,
     /// Fragment table — a file's `fragment_index` indexes into this.
@@ -282,6 +286,7 @@ impl Filesystem {
         if !comp.is_supported() {
             return Err(Error::UnsupportedCompression(sb.compression_id));
         }
+        let options = compressor_options::read(&*dev, &sb).into_result()?;
         let id_table = table::read_id_table(&*dev, &sb)?;
         let fragments = table::read_fragment_table(&*dev, &sb)?;
         let xattr_ids = xattr::read_id_table(&*dev, &sb)?;
@@ -292,6 +297,7 @@ impl Filesystem {
             dev,
             sb,
             comp,
+            compressor_options: options,
             id_table,
             fragments,
             xattr_ids,
@@ -346,6 +352,12 @@ impl Filesystem {
     /// The archive-wide compressor.
     pub fn compressor(&self) -> Compressor {
         self.comp
+    }
+
+    /// The parsed compressor options block, or `None` when the image's
+    /// `COMPRESSOR_OPTIONS` flag is clear.
+    pub fn compressor_options(&self) -> Option<&CompressorOptions> {
+        self.compressor_options.as_ref()
     }
 
     /// Resolve a uid index to its real uid.
@@ -821,6 +833,7 @@ mod tests {
             dev: Arc::new(MemDev(Mutex::new(bytes))),
             sb: Superblock::parse(&synth_sb(BLOCK_LOG, 0, 0)).unwrap(),
             comp: Compressor::Gzip,
+            compressor_options: None,
             id_table: Vec::new(),
             fragments: Vec::new(),
             xattr_ids: None,
@@ -842,6 +855,7 @@ mod tests {
             dev: Arc::new(MemDev(Mutex::new(bytes))),
             sb: Superblock::parse(&sb_bytes).unwrap(),
             comp: Compressor::Gzip,
+            compressor_options: None,
             id_table: Vec::new(),
             fragments: Vec::new(),
             xattr_ids: None,
@@ -1017,6 +1031,7 @@ mod tests {
             dev: Arc::new(dev),
             sb,
             comp: Compressor::Gzip,
+            compressor_options: None,
             id_table: Vec::new(),
             fragments: Vec::new(),
             xattr_ids: None,
