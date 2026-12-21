@@ -15,8 +15,8 @@
 //! domain), in decode direction, over a whole block at once: each
 //! SquashFS block is its own stream, so the converter's position starts
 //! at the filter's `start_offset` (zero unless its properties say
-//! otherwise). x86, PowerPC, IA-64, ARM, ARM-Thumb and SPARC are
-//! implemented; ARM64 and RISC-V are refused by name.
+//! otherwise). x86, PowerPC, IA-64, ARM, ARM-Thumb, SPARC, ARM64 and
+//! RISC-V are implemented.
 
 use std::io::Cursor;
 
@@ -34,6 +34,8 @@ pub(crate) enum Bcj {
     Arm,
     ArmThumb,
     Sparc,
+    Arm64,
+    RiscV,
 }
 
 impl Bcj {
@@ -45,16 +47,8 @@ impl Bcj {
             0x07 => Bcj::Arm,
             0x08 => Bcj::ArmThumb,
             0x09 => Bcj::Sparc,
-            0x0A => {
-                return Err(Error::BadMetadata(
-                    "xz: the ARM64 BCJ filter is not implemented",
-                ))
-            }
-            0x0B => {
-                return Err(Error::BadMetadata(
-                    "xz: the RISC-V BCJ filter is not implemented",
-                ))
-            }
+            0x0A => Bcj::Arm64,
+            0x0B => Bcj::RiscV,
             0x03 => {
                 return Err(Error::BadMetadata(
                     "xz: the delta filter is not implemented",
@@ -399,6 +393,8 @@ pub(crate) fn decode(kind: Bcj, start: u32, buf: &mut [u8]) {
         Bcj::Arm => arm(start, buf),
         Bcj::ArmThumb => armthumb(start, buf),
         Bcj::Sparc => sparc(start, buf),
+        Bcj::Arm64 => arm64(start, buf),
+        Bcj::RiscV => riscv(start, buf),
     }
 }
 
@@ -566,6 +562,104 @@ fn sparc(start: u32, buf: &mut [u8]) {
                 0x4000_0000u32.wrapping_sub(instr & 0x40_0000) | 0x4000_0000 | (instr & 0x3F_FFFF);
             buf[i..i + 4].copy_from_slice(&instr.to_be_bytes());
         }
+    }
+}
+
+fn arm64(start: u32, buf: &mut [u8]) {
+    let size = buf.len() & !3;
+    for i in (0..size).step_by(4) {
+        let mut instr = u32::from_le_bytes(buf[i..i + 4].try_into().unwrap());
+        let pc = start.wrapping_add(i as u32);
+        if instr & 0xFC00_0000 == 0x9400_0000 {
+            let field = instr & 0x03FF_FFFF;
+            let field = field.wrapping_sub(pc >> 2) & 0x03FF_FFFF;
+            instr = (instr & 0xFC00_0000) | field;
+            buf[i..i + 4].copy_from_slice(&instr.to_le_bytes());
+        } else if (instr & 0x9F00_0000) == 0x9000_0000
+            && ((instr & 0x00F0_0000) == 0 || (instr & 0x00F0_0000) == 0x00F0_0000)
+        {
+            let imm = ((instr >> 5) & 0x0007_FFFF) << 2 | ((instr >> 29) & 3);
+            let page = (imm.wrapping_sub(pc >> 12)) & 0x0003_FFFF;
+            let new = if page & 0x0002_0000 != 0 {
+                page | 0x001C_0000
+            } else {
+                page
+            };
+            instr = (instr & !0x60FF_FFE0) | ((new & 3) << 29) | (((new >> 2) & 0x0007_FFFF) << 5);
+            buf[i..i + 4].copy_from_slice(&instr.to_le_bytes());
+        }
+    }
+}
+
+fn riscv(start: u32, buf: &mut [u8]) {
+    let n = buf.len();
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let w0 = u32::from_le_bytes(buf[i..i + 4].try_into().unwrap());
+        let w1 = u32::from_le_bytes(buf[i + 4..i + 8].try_into().unwrap());
+        let pc = start.wrapping_add(i as u32);
+        let top_rd = (w0 >> 27) & 0x1F;
+        let q_top = (w0 >> 7) & 0x1F;
+        if (w0 & 0x3FFF) == 0x3117 && top_rd != 0 && top_rd != 2 {
+            let rd = top_rd;
+            let b_low20 = (w0 >> 12) & 0x000F_FFFF;
+            let addr = w1.swap_bytes();
+            let rel = addr.wrapping_sub(pc);
+            let imm12 = rel & 0xFFF;
+            let signed12 = if imm12 & 0x800 != 0 {
+                imm12 | 0xFFFF_F000
+            } else {
+                imm12
+            };
+            let a_high = rel.wrapping_sub(signed12);
+            let a = a_high | (rd << 7) | 0x17;
+            let b = b_low20 | (imm12 << 20);
+            buf[i..i + 4].copy_from_slice(&a.to_le_bytes());
+            buf[i + 4..i + 8].copy_from_slice(&b.to_le_bytes());
+            i += 8;
+            continue;
+        }
+        if (w0 & 0x7F) == 0x17
+            && w1 & 3 == 3
+            && q_top == ((w1 >> 15) & 0x1F)
+            && q_top != 0
+            && q_top != 2
+        {
+            let a = (((w1 >> 2) & 0x0003_FFFF) << 14) | 0x3117;
+            let b = (w0 & 0xFFFF_F000) | ((w1 >> 20) & 0xFFF);
+            buf[i..i + 4].copy_from_slice(&a.to_le_bytes());
+            buf[i + 4..i + 8].copy_from_slice(&b.to_le_bytes());
+            i += 8;
+            continue;
+        }
+        let op = w0 & 0x7F;
+        if op == 0x17 {
+            let rd = (w0 >> 7) & 0x1F;
+            if rd != 0 && rd != 2 {
+                i += 6;
+            } else {
+                i += 4;
+            }
+            continue;
+        }
+        if op == 0x6F {
+            let rd = (w0 >> 7) & 0x1F;
+            if rd == 1 || rd == 5 {
+                let x =
+                    ((w0 >> 24) & 0xFF) | (((w0 >> 16) & 0xFF) << 8) | (((w0 >> 12) & 0xF) << 16);
+                let target = (x << 1) & 0x001F_FFFF;
+                let imm = target.wrapping_sub(pc & 0x001F_FFFF) & 0x001F_FFFF;
+                let orig = (w0 & 0xFFF)
+                    | (((imm >> 1) & 0x3FF) << 21)
+                    | (((imm >> 11) & 1) << 20)
+                    | (((imm >> 12) & 0xFF) << 12)
+                    | (((imm >> 20) & 1) << 31);
+                buf[i..i + 4].copy_from_slice(&orig.to_le_bytes());
+                i += 4;
+                continue;
+            }
+        }
+        i += 2;
     }
 }
 
