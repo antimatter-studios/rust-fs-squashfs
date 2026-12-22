@@ -40,15 +40,15 @@ mkdir -p "$SANDBOX/.github/workflows" "$SANDBOX/ready/.github/workflows"
 cp "$REPO/.github-guard" "$SANDBOX/.github-guard"
 cp "$REPO/.github-guard" "$SANDBOX/ready/.github-guard"
 # The workflow as it runs for a ready pull request or a merge group, as
-# scripts/check-ready-ci-gate.sh hands it to the checker: without the draft
-# guard, which is true on every event but a draft pull request.
+# scripts/check-ready-ci-gate.sh hands it to the checker: without the
+# run-pipeline gate, which is true on every event but a held-back draft.
 READY="$SANDBOX/ready"
-draft_guard="github.event_name != 'pull_request' || !github.event.pull_request.draft"
-awk -v guard="$draft_guard" '
-    $0 == "    if: " guard { next }
-    $0 == "    if: (" guard ") && always()" { $0 = "    if: always()" }
-    index($0, "    if: (" guard ") && (") == 1 && substr($0, length($0)) == ")" {
-        prefix = "    if: (" guard ") && ("
+run="needs.run-pipeline.outputs.run == 'true'"
+awk -v run="$run" '
+    $0 == "    if: " run { next }
+    $0 == "    if: (" run ") && always()" { $0 = "    if: always()" }
+    index($0, "    if: (" run ") && (") == 1 && substr($0, length($0)) == ")" {
+        prefix = "    if: (" run ") && ("
         $0 = "    if: " substr($0, length(prefix) + 1, length($0) - length(prefix) - 1)
     }
     { print }
@@ -75,7 +75,7 @@ fi
 # ci-ok reads that output. It is a positive control, not evidence that a job
 # carrying any other condition must be refused.
 reset
-sed -i.t 's/^\(    needs: \[changes-gate, changes,\) unit-gate,/\1 extra, unit-gate,/' "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
+sed -i.t 's/^\(    needs: \[run-pipeline, changes-gate, changes,\) unit-gate,/\1 extra, unit-gate,/' "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
 cat >>"$SANDBOX/$WF" <<'YAML'
   extra:
     needs: changes
@@ -84,14 +84,14 @@ cat >>"$SANDBOX/$WF" <<'YAML'
     steps:
       - run: "true"
 YAML
-grep -q 'needs: \[changes-gate, changes, extra,' "$SANDBOX/$WF" ||
+grep -q 'needs: \[run-pipeline, changes-gate, changes, extra,' "$SANDBOX/$WF" ||
     fail "\`extra\` was not added to ci-ok's needs, so the next case proves nothing"
 out="$(gate "$SANDBOX")" || fail "an allowed path-gated job fails: $out"
 
 # Keep the undeclared-job refusal. A condition the checker does not read as
 # that gate is refused, so this job requires an explicit decision.
 reset
-sed -i.t 's/^\(    needs: \[changes-gate, changes,\) unit-gate,/\1 extra, unit-gate,/' "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
+sed -i.t 's/^\(    needs: \[run-pipeline, changes-gate, changes,\) unit-gate,/\1 extra, unit-gate,/' "$SANDBOX/$WF" && rm -f "$SANDBOX/$WF.t"
 cat >>"$SANDBOX/$WF" <<'YAML'
   extra:
     needs: changes
