@@ -12,9 +12,10 @@
 # There is no quick profile: a pull request runs every job. A new trigger
 # therefore costs time, never coverage.
 #
-# A DRAFT COSTS NOTHING. It runs no pipeline at all: the draft guard in
-# ci.yml skips every job that gates, and this plan never sees it, so a draft
-# that became ready runs the full suite from its first run.
+# A DRAFT IS HELD BACK unless it carries the label `run-pipeline:true`: the
+# run-pipeline job in ci.yml decides that, every other job reads its answer,
+# and ci-ok fails. This plan never sees a held-back draft, so one that gains
+# the label or becomes ready runs the full suite from its first run.
 #
 # Anything else -- an unknown subcommand, a missing argument, a profile or a
 # code answer that is not one of the expected words -- exits non-zero, so

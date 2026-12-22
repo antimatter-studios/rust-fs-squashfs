@@ -84,12 +84,13 @@ name: CI
 # every job above runs on each of them. An event is never the reason a suite
 # does not run: a defect the merge queue finds has already been reviewed as
 # green. The one skip left is the change's path answer, a diff of
-# documentation alone, and a DRAFT runs nothing at all. tests/scripts/ci-plan.sh
+# documentation alone, and a DRAFT runs nothing unless it carries the label
+# `run-pipeline:true` (the run-pipeline job below). tests/scripts/ci-plan.sh
 # holds the table.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
@@ -136,6 +137,36 @@ env:
   CI_GATE_NON_GATING: "test test-arm64 cli guest-smoke cli-windows-x86_64 cli-windows-arm64 test-gate test-arm64-gate cli-gate guest-smoke-gate cli-windows-x86_64-gate cli-windows-arm64-gate ci-ok-gate"
 
 jobs:
+  # THE RUN-PIPELINE GATE (#325, the owner's decision of 2026-12-17): the one
+  # place a run decides whether it does the work. A draft without the label
+  # `run-pipeline:true` is held back: only this decision and `ci-ok` run, and
+  # `ci-ok` FAILS naming why, because a skipped required check reads as
+  # passing. The label runs a draft's whole pipeline, so its red commit can be
+  # shown red; marking it ready runs everything.
+  # tests/scripts/test-run-pipeline-gate.sh runs the decide step for every
+  # event and checks that every other job reads its answer.
+  run-pipeline:
+    # A hosted runner: the gate runner's job-started hook refuses any job
+    # not named gate or <work job>-gate, and this job is named run-pipeline.
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') }}
+        run: |
+          # Default: run. Only a draft without the label is held back.
+          run=true
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$LABELLED" != true ]; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "run-pipeline=$run (event=$EVENT draft=$DRAFT label=$LABELLED)" >> "$GITHUB_STEP_SUMMARY"
+
   # Does this change need the full pipeline? rust-fs-core's
   # scripts/code-changed.sh reads the change's paths and says false only when
   # every one is documentation. The change is the pull request's diff, the
@@ -146,7 +177,8 @@ jobs:
   # accepts their skip
   # when, and only when, it is false.
   changes-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -156,9 +188,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   changes:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: changes (does this need the full pipeline?)
-    needs: changes-gate
+    needs: [run-pipeline, changes-gate]
     runs-on: ${{ needs.changes-gate.outputs.runner }}
     outputs:
       code: ${{ steps.c.outputs.code }}
@@ -236,7 +268,8 @@ jobs:
   # This job reads the lockfile out loud, where there is cargo and a network,
   # and names every package it is behind.
   are-dependency-updated-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -247,8 +280,8 @@ jobs:
 
   are-dependency-updated:
     name: are-dependency-updated
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    needs: are-dependency-updated-gate
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: [run-pipeline, are-dependency-updated-gate]
     runs-on: ${{ needs.are-dependency-updated-gate.outputs.runner }}
     timeout-minutes: 15
     steps:
@@ -273,8 +306,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   unit-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    needs: changes
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -284,9 +317,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   unit:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: unit (no tools, no VM)
-    needs: [changes, unit-gate]
+    needs: [run-pipeline, changes, unit-gate]
     # ONE CALL IS ONE JOB. The steps that were here -- checkout, the C
     # toolchain, the chore install and its sibling check, Rust from
     # rust-toolchain.toml, the downloads cache, the tiers and the log
@@ -321,8 +354,8 @@ jobs:
       tiers: test:unit lint test:scripts
 
   test-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -332,9 +365,9 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   test:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
     name: test (x86_64, oracles in the VM)
-    needs: [changes, test-gate]
+    needs: [run-pipeline, changes, test-gate]
     # NOT A CALL, and the stub below is a step the shared workflow does not
     # have. Its `oracle`/`kernel`/`images` shapes install the VM host, run the
     # caller's tiers and keep the logs, and leave out the three things this
@@ -420,8 +453,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   test-arm64-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -431,9 +464,9 @@ jobs:
         run: runner-gate pick linux-arm64
 
   test-arm64:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
     name: test (aarch64, no KVM on this runner)
-    needs: [changes, test-arm64-gate]
+    needs: [run-pipeline, changes, test-arm64-gate]
     # NOT A CALL, and `fixtures: false` is NOT the reason: this repository
     # makes each image where it reads it, and the shared `test-arm64` shape
     # says so with that input. The refs check is. That shape is the shared
@@ -507,8 +540,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   guest-smoke-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -518,9 +551,9 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   guest-smoke:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full')
     name: guest smoke (the guest boots and the guest tooling answers)
-    needs: [changes, guest-smoke-gate]
+    needs: [run-pipeline, changes, guest-smoke-gate]
     # ONE CALL with `guest-smoke-command`: the harness guest boots and this
     # repository's guest tooling answers. Checkout, the chore install, the
     # sibling check, upstream virtiofsd, VM host setup and the log artifact
@@ -548,8 +581,8 @@ jobs:
       guest-smoke-command: bash scripts/guest-smoke.sh
 
   cli-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.profile == 'full')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.profile == 'full')
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -559,9 +592,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   cli:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.profile == 'full')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.profile == 'full')
     name: cli (the installed tools, on PATH)
-    needs: [changes, cli-gate]
+    needs: [run-pipeline, changes, cli-gate]
     # NOT A CALL, because the tarball below is a step the shared workflow does
     # not have. Its `cli` shape runs `cli:install` and `test:cli` with
     # `scripts/cli-install.sh --print-bin-dir` on `GITHUB_PATH` between them,
@@ -652,8 +685,8 @@ jobs:
   # (tests/cli/lib.sh); the build and the packaging rely on the rewriting,
   # since cargo cannot read /d/a/.../Cargo.toml.
   cli-windows-x86_64-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.profile == 'full')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.profile == 'full')
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -663,9 +696,9 @@ jobs:
         run: runner-gate pick windows-x64
 
   cli-windows-x86_64:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.profile == 'full')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.profile == 'full')
     name: cli (Windows windows-x86_64, the release zip's tools on PATH)
-    needs: [changes, cli-windows-x86_64-gate]
+    needs: [run-pipeline, changes, cli-windows-x86_64-gate]
     runs-on: ${{ needs.cli-windows-x86_64-gate.outputs.runner }}
     timeout-minutes: 45
     defaults:
@@ -766,8 +799,8 @@ jobs:
         run: scripts/job-memory.sh report 4096
 
   cli-windows-arm64-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.profile == 'full')
-    needs: changes
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.profile == 'full')
+    needs: [run-pipeline, changes]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -777,9 +810,9 @@ jobs:
         run: runner-gate pick windows-arm64
 
   cli-windows-arm64:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.profile == 'full')
+    if: (needs.run-pipeline.outputs.run == 'true') && (needs.changes.outputs.profile == 'full')
     name: cli (Windows windows-arm64, the release zip's tools on PATH)
-    needs: [changes, cli-windows-arm64-gate]
+    needs: [run-pipeline, changes, cli-windows-arm64-gate]
     runs-on: ${{ needs.cli-windows-arm64-gate.outputs.runner }}
     timeout-minutes: 45
     defaults:
@@ -883,7 +916,8 @@ jobs:
   # that passed, and an aggregate that only ran when its needs succeeded
   # would be skipped itself — and a skipped required check never reports.
   semver-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
+    needs: run-pipeline
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -893,13 +927,13 @@ jobs:
         run: runner-gate pick linux-x64
 
   semver:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     # `chore check:semver`: this tree's public API against the newest
     # version on crates.io, refusing a break the version in Cargo.toml does
     # not declare. Why, and what it cannot see, is at the top of
     # ../rust-fs-core/scripts/semver-check.sh.
     name: semver (public API against crates.io)
-    needs: semver-gate
+    needs: [run-pipeline, semver-gate]
     # ONE CALL with `job: semver`: `chore check:semver` on the toolchain
     # rust-toolchain.toml pins, with cargo-semver-checks 0.50.0 and the
     # failure tail printed in full, and no fixture, tool or VM. The shared
@@ -913,8 +947,8 @@ jobs:
       chore-version: "0.6.0"
 
   ci-ok-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver]
+    if: (needs.run-pipeline.outputs.run == 'true') && always()
+    needs: [run-pipeline, changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -924,9 +958,9 @@ jobs:
         run: runner-gate pick linux-x64
 
   ci-ok:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
+    if: always()
     name: ci-ok
-    needs: [changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, are-dependency-updated-gate, are-dependency-updated, ci-ok-gate]
+    needs: [run-pipeline, changes-gate, changes, unit-gate, unit, test-gate, test, test-arm64-gate, test-arm64, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, are-dependency-updated-gate, are-dependency-updated, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -945,8 +979,16 @@ jobs:
           # skips any -- and refuses a missing or invalid plan, so a plan
           # that never arrived fails here.
           PROFILE: ${{ needs.changes.outputs.profile }}
+          # run-pipeline's answer (#325). Not true means the pipeline did not
+          # run -- a draft without the label -- and that is a failure, never a
+          # skip: a skipped required check reads as passing.
+          RUN: ${{ needs.run-pipeline.outputs.run }}
         run: |
           set -euo pipefail
+          if [ "$RUN" != true ]; then
+            echo "::error::the pipeline did not run (a draft without the run-pipeline:true label); add the label to run it, or mark the pull request ready for review"
+            exit 1
+          fi
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "code changed: $CODE, profile: $PROFILE"
           skippable="$(bash scripts/ci-plan.sh skippable "$PROFILE" "$CODE")"
