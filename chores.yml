@@ -150,13 +150,16 @@ chore_min_version: 0.6.0
 #                                                      passes, so a new one is a
 #                                                      visible step. Was 11 l /
 #                                                      431 B before the docs
-#     scripts    46 l /   2,044 B     46 l /  2,044 B  measured on CI run
-#                                                      49528170730 (#307, jobs
-#                                                      152486180432 and
-#                                                      152486194363). All
-#                                                      scripts passed. The new
-#                                                      guest engine guard adds
+#     scripts    51 l /   2,251 B     51 l /  2,251 B  measured on CI run
+#                                                      51107418400 (#326, jobs
+#                                                      157847174490 and
+#                                                      157847171124). All
+#                                                      scripts passed. The
+#                                                      run-pipeline guard adds
 #                                                      a header and a verdict.
+#                                                      Was 46 l / 2,044 B on
+#                                                      CI run 49528170730
+#                                                      (#307).
 #
 #   A COLD BUILD ADDS 61 `Compiling` LINES, measured by `cargo clean` then the
 #   suite tier. It lands on whichever tier runs FIRST in a job, and on BOTH
@@ -681,7 +684,7 @@ tasks:
     cmds:
       - |
         set -eu
-        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:scripts scripts 46 2044 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:scripts scripts 51 2251 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"
