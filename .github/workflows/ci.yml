@@ -149,10 +149,19 @@ jobs:
     # A hosted runner: the gate runner's job-started hook refuses any job
     # not named gate or <work job>-gate, and this job is named run-pipeline.
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    # Not 1: the checkout for the memory pair reaches the network.
+    timeout-minutes: 5
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
+      # Only the sampler's script: the decision reads the event, not the tree.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/job-memory.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
@@ -166,6 +175,9 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "run-pipeline=$run (event=$EVENT draft=$DRAFT label=$LABELLED)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Memory the job held
+        if: always()
+        run: scripts/job-memory.sh report 4096
 
   # Does this change need the full pipeline? rust-fs-core's
   # scripts/code-changed.sh reads the change's paths and says false only when
