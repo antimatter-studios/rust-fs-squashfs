@@ -4424,9 +4424,10 @@ tasks:
 /// `ci-ok` failed on jobs that were cancelled rather than broken: a red mark on
 /// a commit nobody had finished testing. And GitHub keeps one pending run per
 /// concurrency group, so a third merge cancels a second one still queued even
-/// with cancelling switched off. So a push is a group of its own, keyed by its
-/// commit, and only an ordinary pull request's superseded run is cancelled.
-/// A `red:` run has its own commit group and survives the fix push;
+/// with cancelling switched off. So a run that is not a pull request's is a
+/// group of its own, keyed by the run because two can test one commit (#330),
+/// and only an ordinary pull request's superseded run is cancelled.
+/// A `red:` run has its own group too and survives the fix push;
 /// tests/scripts/test-red-runs-uncancelled.sh evaluates that for every event.
 #[test]
 fn ci_cancels_only_a_pull_requests_superseded_run() {
@@ -4458,9 +4459,9 @@ fn ci_cancels_only_a_pull_requests_superseded_run() {
     );
     let group = group.expect("ci.yml declares a concurrency group");
     assert!(
-        group.contains("github.event.pull_request.number || github.sha"),
-        "ci.yml's concurrency group is shared between pushes, so a queued push run is \
-         cancelled by the next: {group}"
+        group.contains("github.event.pull_request.number || github.run_id"),
+        "ci.yml's concurrency group is shared between runs that are not a pull request's, \
+         so a queued one is cancelled by the next: {group}"
     );
 }
 
