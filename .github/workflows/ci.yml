@@ -122,9 +122,13 @@ on:
 # of its own too (#328): GitHub may create a draft push's run after the one that
 # marking the pull request ready started, and in one group it would cancel that
 # run. The draft and label test here is that gate's.
-# tests/scripts/test-red-runs-uncancelled.sh fails if either stops being so.
+#
+# A run that is not a pull request's is keyed by the run as well, not by its
+# commit (#330): every push, merge queue and manual run is wanted, and a third
+# on one commit would replace a second still waiting for a runner.
+# tests/scripts/test-red-runs-uncancelled.sh fails if any of this stops being so.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}-{1}', github.event.pull_request.head.sha, github.run_id) || '' }}${{ github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') && format('-idle-{0}', github.run_id) || '' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}-{1}', github.event.pull_request.head.sha, github.run_id) || '' }}${{ github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') && format('-idle-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:') }}
 
 permissions:
