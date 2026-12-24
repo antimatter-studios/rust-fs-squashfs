@@ -1,0 +1,19 @@
+name: keep-chore
+
+# A verified copy of chore on `main`, for when the release storage is down.
+# core's install-chore action falls back on the last tarball it verified, but
+# GitHub shares a cache entry with every branch only when the default branch
+# saved it, and drops one that nothing has used for seven days. Twice a week,
+# never more than four days apart, keeps one per platform. The platforms and
+# the install are rust-fs-core's (keep-chore.yml).
+on:
+  schedule:
+    - cron: '41 4 * * 2,5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep:
+    uses: antimatter-studios/rust-fs-core/.github/workflows/keep-chore.yml@latest
