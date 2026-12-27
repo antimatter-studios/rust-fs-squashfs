@@ -579,8 +579,9 @@ jobs:
     # ONE CALL with `guest-smoke-command`: the harness guest boots and this
     # repository's guest tooling answers. Checkout, the chore install, the
     # sibling check, upstream virtiofsd, VM host setup and the log artifact
-    # are the shared workflow's. It must set FLTH_ENGINE=qemu for its guest
-    # jobs because GitHub Actions does not pass the caller's env to it.
+    # are the shared workflow's. Its guest jobs select the only engine the
+    # harness has had since v0.17.0 (FLTH_ENGINE=qemu), because GitHub
+    # Actions does not pass the caller's env to it.
     #
     # `scripts/guest-smoke.sh` is a command no chore task names, so the call
     # runs it INSTEAD of the `guest-smoke` tier; the script writes its own
