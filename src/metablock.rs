@@ -653,6 +653,33 @@ pub(crate) mod tests {
         assert_eq!(warm, cold);
     }
 
+    /// A cursor reading past its metadata budget stops cleanly instead
+    /// of growing its spliced buffer without bound out of compressed
+    /// blocks.
+    #[test]
+    fn a_cursor_stops_at_its_metadata_read_budget() {
+        let zero_block = {
+            let z = zlib(&[0u8; crate::superblock::METADATA_SIZE]);
+            let mut b = (z.len() as u16).to_le_bytes().to_vec();
+            b.extend_from_slice(&z);
+            b
+        };
+        let mut img = Vec::new();
+        for _ in 0..300 {
+            img.extend_from_slice(&zero_block);
+        }
+        let mut raw = synth_sb(17, 0, 0);
+        raw[0x28..0x30].copy_from_slice(&(img.len() as u64).to_le_bytes());
+        let s = Superblock::parse(&raw).unwrap();
+        let dev = MemDev(Mutex::new(img));
+        let mut cur = MetaCursor::new(&dev, &s, 0, 0, None).unwrap();
+        let why = format!("{:?}", cur.read_exact(1_500_000).err());
+        assert!(
+            why.contains("budget"),
+            "a record past the metadata read budget was read as {why}"
+        );
+    }
+
     /// Reading a long record pulls block after block. Each one must be
     /// spliced on whole: an off-by-one in the drain would corrupt the
     /// seam, and a short record would never notice.

@@ -508,6 +508,88 @@ mod tests {
         assert_eq!(METADATA_SIZE % EXPORT_ENTRY_SIZE, 0);
     }
 
+    /// Build a fragment table whose index has `n_blocks` pointers all
+    /// aimed at `block_at`, holding `entries` 16-byte fragment records.
+    fn fragment_table_image(
+        block_payload: &[u8],
+        declared_entries: u32,
+        n_blocks: usize,
+        block_at: u64,
+    ) -> (Vec<u8>, Superblock) {
+        use crate::metablock::tests::emit_meta;
+        use crate::superblock::tests::synth_sb;
+
+        let mut img = vec![0u8; 96];
+        img.extend_from_slice(&emit_meta(block_payload));
+        let table_at = img.len() as u64;
+        for _ in 0..n_blocks {
+            img.extend_from_slice(&block_at.to_le_bytes());
+        }
+        let mut raw = synth_sb(17, 0, 96);
+        raw[0x10..0x14].copy_from_slice(&declared_entries.to_le_bytes());
+        raw[0x28..0x30].copy_from_slice(&(img.len() as u64).to_le_bytes());
+        raw[0x50..0x58].copy_from_slice(&table_at.to_le_bytes());
+        let sb = Superblock::parse(&raw).unwrap();
+        (img, sb)
+    }
+
+    /// A fragment table whose entries declare more bytes than the table
+    /// may decode is refused before allocating either the decoded bytes
+    /// or the entry vector.
+    #[test]
+    fn an_oversized_fragment_table_is_refused_before_it_is_allocated() {
+        use crate::metablock::tests::MemDev;
+        use std::sync::Mutex;
+
+        // 2M entries = 32 MiB decoded, over the 16 MiB table budget.
+        let n_entries = 2_000_000u32;
+        let n_blocks = (n_entries as usize * 16).div_ceil(METADATA_SIZE);
+        let (img, sb) = fragment_table_image(&vec![0u8; METADATA_SIZE], n_entries, n_blocks, 96);
+        let dev = MemDev(Mutex::new(img));
+        let why = format!("{:?}", read_fragment_table(&dev, &sb).err());
+        assert!(
+            why.contains("budget") || why.contains("bound"),
+            "an oversized fragment table was refused as {why}"
+        );
+    }
+
+    /// Index pointers that repeat one metadata block amplify a small
+    /// image into a table of many megabytes; they are refused by name.
+    #[test]
+    fn a_fragment_table_that_repeats_a_block_pointer_is_refused() {
+        use crate::metablock::tests::MemDev;
+        use std::sync::Mutex;
+
+        let entries = vec![0u8; 32]; // two entries
+        let (img, sb) = fragment_table_image(&entries, 2, 2, 96);
+        let dev = MemDev(Mutex::new(img));
+        let why = format!("{:?}", read_fragment_table(&dev, &sb).err());
+        assert!(
+            why.contains("repeat"),
+            "a repeated fragment-table block pointer was accepted: {why}"
+        );
+    }
+
+    /// Every fragment entry has to name bytes inside the image and a
+    /// size no larger than the archive's data block.
+    #[test]
+    fn a_fragment_entry_outside_the_image_is_refused() {
+        use crate::metablock::tests::MemDev;
+        use std::sync::Mutex;
+
+        let mut entries = Vec::new();
+        entries.extend_from_slice(&u64::MAX.to_le_bytes()); // start
+        entries.extend_from_slice(&1u32.to_le_bytes()); // size
+        entries.extend_from_slice(&0u32.to_le_bytes()); // unused
+        let (img, sb) = fragment_table_image(&entries, 1, 1, 96);
+        let dev = MemDev(Mutex::new(img));
+        let why = format!("{:?}", read_fragment_table(&dev, &sb).err());
+        assert!(
+            why.contains("fragment") && why.contains("outside"),
+            "a fragment entry outside the image was accepted: {why}"
+        );
+    }
+
     #[test]
     fn empty_tables_short_circuit() {
         use crate::metablock::tests::MemDev;

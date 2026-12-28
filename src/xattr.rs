@@ -632,6 +632,20 @@ mod tests {
         ));
     }
 
+    /// A set whose declared total exceeds the sanity bound is refused
+    /// before its attributes are decoded or allocated.
+    #[test]
+    fn an_xattr_set_larger_than_the_sanity_bound_is_refused() {
+        let area = pair(0, b"colour", b"blue");
+        let (img, at) = image(&area, &[(0, 1, u32::MAX)]);
+        let (dev, sb, table) = mount(img, at);
+        let why = format!("{:?}", read_set(&dev, &sb, &table, 0, None).err());
+        assert!(
+            why.contains("sanity bound"),
+            "an xattr set declaring 4 GiB was refused as {why}"
+        );
+    }
+
     /// The constants are the format's and the operating system's, not
     /// this module's opinion. Pinned so a change to one has to be
     /// deliberate.
