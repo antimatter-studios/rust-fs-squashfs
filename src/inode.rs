@@ -189,7 +189,9 @@ impl Inode {
     /// stores `file_size = real_len + 3`; a value <= 3 means the directory
     /// has no explicit entries.
     pub fn dir_listing_len(&self) -> usize {
-        (self.file_size as usize).saturating_sub(3)
+        usize::try_from(self.file_size)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(3)
     }
 
     /// Read + parse the inode at the given metadata reference.
@@ -209,7 +211,10 @@ impl Inode {
         let r = crate::metablock::MetadataRef::from_packed(inode_ref);
         let start_abs = r.start_abs(sb.inode_table_start);
         let in_block = r.in_block;
-        let mut cur = MetaCursor::new(dev, sb, start_abs, in_block, cache)?;
+        let mut cur = MetaCursor::new(dev, sb, start_abs, in_block, cache)?.with_limit(
+            sb.directory_table_start,
+            "inode runs past the end of the inode table",
+        );
         Ok(parse(&mut cur, sb.block_size)?.inode)
     }
 }
@@ -416,9 +421,17 @@ fn read_block_sizes<C: RecordReader>(cur: &mut C, n: u64) -> Result<Vec<u32>> {
     // sanity bound allows. `n` is bounded by `MAX_BLOCKS`, which is
     // 2^24 -- 64 MiB of u32s reserved before the first entry is read,
     // and every child inode a directory scan touches pays it in turn.
-    // The vector grows to whatever is actually there.
-    let mut v = Vec::with_capacity((n as usize).min(4096));
+    // The vector grows to whatever is actually there, fallibly.
+    let n = usize::try_from(n).map_err(|_| Error::BadInode("file block count overflows"))?;
+    let mut v = Vec::new();
+    v.try_reserve_exact(n.min(4096))
+        .map_err(|_| Error::BadInode("file block map allocation failed"))?;
     for _ in 0..n {
+        if v.len() == v.capacity() {
+            let more = (n - v.len()).min(4096);
+            v.try_reserve(more)
+                .map_err(|_| Error::BadInode("file block map allocation failed"))?;
+        }
         v.push(cur.read_u32()?);
     }
     Ok(v)
