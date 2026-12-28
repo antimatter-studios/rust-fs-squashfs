@@ -560,8 +560,10 @@ mod tests {
         use crate::metablock::tests::MemDev;
         use std::sync::Mutex;
 
-        let entries = vec![0u8; 32]; // two entries
-        let (img, sb) = fragment_table_image(&entries, 2, 2, 96);
+        // 514 entries need two metadata blocks; both index pointers name
+        // the same 8 KiB block.
+        let entries = vec![0u8; METADATA_SIZE];
+        let (img, sb) = fragment_table_image(&entries, 514, 2, 96);
         let dev = MemDev(Mutex::new(img));
         let why = format!("{:?}", read_fragment_table(&dev, &sb).err());
         assert!(
