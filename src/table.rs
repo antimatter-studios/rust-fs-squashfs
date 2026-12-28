@@ -14,8 +14,18 @@
 
 use crate::error::{Error, Result};
 use crate::metablock::{read_block, MetaCache};
-use crate::superblock::{Superblock, METADATA_SIZE};
+use crate::superblock::{Superblock, METADATA_SIZE, SUPERBLOCK_SIZE};
 use fs_core::BlockRead;
+use std::collections::HashSet;
+
+/// The most decoded bytes one indirect lookup table may hold at mount.
+///
+/// An implementation limit, not a format rule: the pointer index can
+/// name the same small metadata block on every slot, so a tiny image can
+/// otherwise ask for gigabytes of decoded table. Real tables are far
+/// smaller: an id table is at most 256 KiB, and a fragment table has one
+/// 16-byte entry per fragment block.
+pub(crate) const MAX_INDIRECT_TABLE_BYTES: usize = 16 << 20;
 
 /// The value an optional table's start carries when the table is absent.
 ///
@@ -134,27 +144,69 @@ pub(crate) fn read_indirect_table<R: BlockRead + ?Sized>(
     let array_bytes = n_blocks
         .checked_mul(8)
         .ok_or(Error::BadMetadata("indirect table pointer array overflows"))?;
-    let room = sb
-        .bytes_used
-        .min(dev.size_bytes())
-        .saturating_sub(table_start);
-    if array_bytes as u64 > room {
+    let image_end = sb.bytes_used.min(dev.size_bytes());
+    let room = image_end.saturating_sub(table_start);
+    if (array_bytes as u64) > room {
         return Err(Error::BadMetadata(
             "indirect table declares more blocks than it has room for",
         ));
     }
-    let mut ptr_bytes = vec![0u8; array_bytes];
+    let array_end = table_start
+        .checked_add(array_bytes as u64)
+        .ok_or(Error::BadMetadata("indirect table pointer array overflows"))?;
+    if array_end > image_end {
+        return Err(Error::BadMetadata(
+            "indirect table pointer array runs past the image",
+        ));
+    }
+    if total_bytes > MAX_INDIRECT_TABLE_BYTES {
+        return Err(Error::BadMetadata(
+            "indirect table exceeds its decode budget",
+        ));
+    }
+    let mut ptr_bytes = Vec::new();
+    ptr_bytes
+        .try_reserve_exact(array_bytes)
+        .map_err(|_| Error::BadMetadata("indirect table pointer array allocation failed"))?;
+    ptr_bytes.resize(array_bytes, 0);
     dev.read_at(table_start, &mut ptr_bytes)?;
 
-    // Capped, because `total_bytes` is still whatever the count said;
-    // the vector grows to what is actually decoded.
-    let mut out = Vec::with_capacity(total_bytes.min(1 << 20));
+    let mut out = Vec::new();
+    out.try_reserve(total_bytes.min(1 << 20))
+        .map_err(|_| Error::BadMetadata("indirect table allocation failed"))?;
+    let mut seen = HashSet::new();
+    seen.try_reserve(n_blocks)
+        .map_err(|_| Error::BadMetadata("indirect table pointer set allocation failed"))?;
     for i in 0..n_blocks {
         let p = u64::from_le_bytes(ptr_bytes[i * 8..i * 8 + 8].try_into().unwrap());
+        // The blocks are stored before their index, after the
+        // superblock; a pointer outside that range is not a metadata
+        // block of this table.
+        if !(SUPERBLOCK_SIZE as u64..table_start).contains(&p) {
+            return Err(Error::BadMetadata(
+                "indirect table pointer outside its metadata area",
+            ));
+        }
+        if !seen.insert(p) {
+            return Err(Error::BadMetadata(
+                "indirect table repeats a metadata block pointer",
+            ));
+        }
         // No cache: the id and fragment tables are read once, at open,
         // and never again. Caching their blocks would evict inode and
         // directory blocks that are read over and over.
         let (block, _next) = read_block(dev, sb, p, None)?;
+        let new_len = out
+            .len()
+            .checked_add(block.len())
+            .ok_or(Error::BadMetadata("indirect table size overflows"))?;
+        if new_len > total_bytes.saturating_add(METADATA_SIZE) {
+            return Err(Error::BadMetadata(
+                "indirect table decodes to more than it declared",
+            ));
+        }
+        out.try_reserve(block.len())
+            .map_err(|_| Error::BadMetadata("indirect table allocation failed"))?;
         out.extend_from_slice(&block);
     }
     if out.len() < total_bytes {
@@ -170,8 +222,13 @@ pub fn read_id_table<R: BlockRead + ?Sized>(dev: &R, sb: &Superblock) -> Result<
     if n == 0 {
         return Ok(Vec::new());
     }
-    let bytes = read_indirect_table(dev, sb, sb.id_table_start, n * 4)?;
-    let mut ids = Vec::with_capacity(n);
+    let total = n
+        .checked_mul(4)
+        .ok_or(Error::BadMetadata("id table length overflows"))?;
+    let bytes = read_indirect_table(dev, sb, sb.id_table_start, total)?;
+    let mut ids = Vec::new();
+    ids.try_reserve_exact(n)
+        .map_err(|_| Error::BadMetadata("id table allocation failed"))?;
     for i in 0..n {
         ids.push(u32::from_le_bytes(
             bytes[i * 4..i * 4 + 4].try_into().unwrap(),
@@ -191,12 +248,29 @@ pub fn read_fragment_table<R: BlockRead + ?Sized>(
         return Ok(Vec::new());
     }
     // Each on-disk fragment entry is 16 bytes: u64 start, u32 size, u32 unused.
-    let bytes = read_indirect_table(dev, sb, sb.fragment_table_start, n * 16)?;
-    let mut frags = Vec::with_capacity(n);
+    let total = n
+        .checked_mul(16)
+        .ok_or(Error::BadMetadata("fragment table length overflows"))?;
+    let bytes = read_indirect_table(dev, sb, sb.fragment_table_start, total)?;
+    let image_end = sb.bytes_used.min(dev.size_bytes());
+    let block_size = u64::from(sb.block_size);
+    let mut frags = Vec::new();
+    frags
+        .try_reserve_exact(n)
+        .map_err(|_| Error::BadMetadata("fragment table allocation failed"))?;
     for i in 0..n {
         let o = i * 16;
         let start = u64::from_le_bytes(bytes[o..o + 8].try_into().unwrap());
         let size = u32::from_le_bytes(bytes[o + 8..o + 12].try_into().unwrap());
+        let len = u64::from(data_on_disk_size(size));
+        if len > block_size
+            || start >= image_end
+            || start.checked_add(len).is_none_or(|end| end > image_end)
+        {
+            return Err(Error::BadMetadata(
+                "fragment table entry is outside the image or larger than a block",
+            ));
+        }
         frags.push(FragmentEntry { start, size });
     }
     Ok(frags)
@@ -310,7 +384,9 @@ pub fn read_export_table<R: BlockRead + ?Sized>(
             inode_count: 0,
         }));
     }
-    let total_bytes = inode_count as usize * EXPORT_ENTRY_SIZE;
+    let total_bytes = (inode_count as usize)
+        .checked_mul(EXPORT_ENTRY_SIZE)
+        .ok_or(Error::BadMetadata("export table length overflows"))?;
     let n_blocks = total_bytes.div_ceil(METADATA_SIZE);
     // The same rule `read_indirect_table` applies, for the same reason:
     // `inode_count` is a `u32` off the superblock, so 0xFFFFFFFF asks
@@ -320,17 +396,36 @@ pub fn read_export_table<R: BlockRead + ?Sized>(
     let array_bytes = n_blocks
         .checked_mul(8)
         .ok_or(Error::BadMetadata("export table pointer array overflows"))?;
-    let room = sb.bytes_used.min(dev.size_bytes()).saturating_sub(start);
+    let image_end = sb.bytes_used.min(dev.size_bytes());
+    let room = image_end.saturating_sub(start);
     if array_bytes as u64 > room {
         return Err(Error::BadMetadata(
             "export table declares more blocks than it has room for",
         ));
     }
-    let mut ptr_bytes = vec![0u8; array_bytes];
+    let array_end = start
+        .checked_add(array_bytes as u64)
+        .ok_or(Error::BadMetadata("export table pointer array overflows"))?;
+    if array_end > image_end {
+        return Err(Error::BadMetadata(
+            "export table pointer array runs past the image",
+        ));
+    }
+    let mut ptr_bytes = Vec::new();
+    ptr_bytes
+        .try_reserve_exact(array_bytes)
+        .map_err(|_| Error::BadMetadata("export table pointer array allocation failed"))?;
+    ptr_bytes.resize(array_bytes, 0);
     dev.read_at(start, &mut ptr_bytes)?;
-    let block_starts = (0..n_blocks)
-        .map(|i| u64::from_le_bytes(ptr_bytes[i * 8..i * 8 + 8].try_into().unwrap()))
-        .collect();
+    let mut block_starts = Vec::new();
+    block_starts
+        .try_reserve_exact(n_blocks)
+        .map_err(|_| Error::BadMetadata("export table block map allocation failed"))?;
+    for i in 0..n_blocks {
+        block_starts.push(u64::from_le_bytes(
+            ptr_bytes[i * 8..i * 8 + 8].try_into().unwrap(),
+        ));
+    }
     Ok(Some(ExportTable {
         block_starts,
         inode_count,
@@ -506,6 +601,90 @@ mod tests {
     #[test]
     fn an_entry_never_straddles_a_metadata_block() {
         assert_eq!(METADATA_SIZE % EXPORT_ENTRY_SIZE, 0);
+    }
+
+    /// Build a fragment table whose index has `n_blocks` pointers all
+    /// aimed at `block_at`, holding `entries` 16-byte fragment records.
+    fn fragment_table_image(
+        block_payload: &[u8],
+        declared_entries: u32,
+        n_blocks: usize,
+        block_at: u64,
+    ) -> (Vec<u8>, Superblock) {
+        use crate::metablock::tests::emit_meta;
+        use crate::superblock::tests::synth_sb;
+
+        let mut img = vec![0u8; 96];
+        img.extend_from_slice(&emit_meta(block_payload));
+        let table_at = img.len() as u64;
+        for _ in 0..n_blocks {
+            img.extend_from_slice(&block_at.to_le_bytes());
+        }
+        let mut raw = synth_sb(17, 0, 96);
+        raw[0x10..0x14].copy_from_slice(&declared_entries.to_le_bytes());
+        raw[0x28..0x30].copy_from_slice(&(img.len() as u64).to_le_bytes());
+        raw[0x50..0x58].copy_from_slice(&table_at.to_le_bytes());
+        let sb = Superblock::parse(&raw).unwrap();
+        (img, sb)
+    }
+
+    /// A fragment table whose entries declare more bytes than the table
+    /// may decode is refused before allocating either the decoded bytes
+    /// or the entry vector.
+    #[test]
+    fn an_oversized_fragment_table_is_refused_before_it_is_allocated() {
+        use crate::metablock::tests::MemDev;
+        use std::sync::Mutex;
+
+        // 2M entries = 32 MiB decoded, over the 16 MiB table budget.
+        let n_entries = 2_000_000u32;
+        let n_blocks = (n_entries as usize * 16).div_ceil(METADATA_SIZE);
+        let (img, sb) = fragment_table_image(&vec![0u8; METADATA_SIZE], n_entries, n_blocks, 96);
+        let dev = MemDev(Mutex::new(img));
+        let why = format!("{:?}", read_fragment_table(&dev, &sb).err());
+        assert!(
+            why.contains("budget") || why.contains("bound"),
+            "an oversized fragment table was refused as {why}"
+        );
+    }
+
+    /// Index pointers that repeat one metadata block amplify a small
+    /// image into a table of many megabytes; they are refused by name.
+    #[test]
+    fn a_fragment_table_that_repeats_a_block_pointer_is_refused() {
+        use crate::metablock::tests::MemDev;
+        use std::sync::Mutex;
+
+        // 514 entries need two metadata blocks; both index pointers name
+        // the same 8 KiB block.
+        let entries = vec![0u8; METADATA_SIZE];
+        let (img, sb) = fragment_table_image(&entries, 514, 2, 96);
+        let dev = MemDev(Mutex::new(img));
+        let why = format!("{:?}", read_fragment_table(&dev, &sb).err());
+        assert!(
+            why.contains("repeat"),
+            "a repeated fragment-table block pointer was accepted: {why}"
+        );
+    }
+
+    /// Every fragment entry has to name bytes inside the image and a
+    /// size no larger than the archive's data block.
+    #[test]
+    fn a_fragment_entry_outside_the_image_is_refused() {
+        use crate::metablock::tests::MemDev;
+        use std::sync::Mutex;
+
+        let mut entries = Vec::new();
+        entries.extend_from_slice(&u64::MAX.to_le_bytes()); // start
+        entries.extend_from_slice(&1u32.to_le_bytes()); // size
+        entries.extend_from_slice(&0u32.to_le_bytes()); // unused
+        let (img, sb) = fragment_table_image(&entries, 1, 1, 96);
+        let dev = MemDev(Mutex::new(img));
+        let why = format!("{:?}", read_fragment_table(&dev, &sb).err());
+        assert!(
+            why.contains("fragment") && why.contains("outside"),
+            "a fragment entry outside the image was accepted: {why}"
+        );
     }
 
     #[test]

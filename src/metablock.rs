@@ -267,6 +267,25 @@ pub struct MetaCursor<'a, R: BlockRead + ?Sized> {
     /// No metadata block at or past this absolute offset belongs to the
     /// table being read, and the reason to report if one is asked for.
     limit: Option<(u64, &'static str)>,
+    /// The most decoded bytes this cursor may pull in total.
+    budget: usize,
+    /// Decoded bytes pulled so far, including the initial block.
+    read_bytes: usize,
+}
+
+/// The metadata a cursor may pull, scaled by the image's size and capped.
+///
+/// A metadata block compresses heavily, so a small image can decode to
+/// much more than its size; this keeps a single record from splicing
+/// gigabytes out of it.
+fn metadata_read_budget<R: BlockRead + ?Sized>(dev: &R, sb: &Superblock) -> usize {
+    let image = sb.bytes_used.min(dev.size_bytes());
+    let scaled = image.saturating_mul(64);
+    const FLOOR: usize = 1 << 20;
+    const CAP: usize = 64 << 20;
+    usize::try_from(scaled)
+        .unwrap_or(usize::MAX)
+        .clamp(FLOOR, CAP)
 }
 
 impl<'a, R: BlockRead + ?Sized> MetaCursor<'a, R> {
@@ -292,6 +311,8 @@ impl<'a, R: BlockRead + ?Sized> MetaCursor<'a, R> {
                 "metadata reference offset past block end",
             ));
         }
+        let budget = metadata_read_budget(dev, sb);
+        let read_bytes = block.len();
         Ok(MetaCursor {
             dev,
             sb,
@@ -300,6 +321,8 @@ impl<'a, R: BlockRead + ?Sized> MetaCursor<'a, R> {
             buf: Window::Whole(block),
             pos: in_block as usize,
             limit: None,
+            budget,
+            read_bytes,
         })
     }
 
@@ -328,14 +351,32 @@ impl<'a, R: BlockRead + ?Sized> MetaCursor<'a, R> {
                 "empty metadata block while reading record",
             ));
         }
+        let read_bytes = self
+            .read_bytes
+            .checked_add(block.len())
+            .ok_or(Error::BadMetadata("metadata read size overflows"))?;
+        if read_bytes > self.budget {
+            return Err(Error::BadMetadata(
+                "metadata read exceeds its decode budget",
+            ));
+        }
         // Drop already-consumed bytes to keep the buffer bounded, then
         // append the freshly-decompressed block. Crossing a boundary is
         // where the cursor stops being able to share a cached block, so
         // this is also where the window becomes its own.
         let mut spliced = match std::mem::replace(&mut self.buf, Window::Spliced(Vec::new())) {
-            Window::Whole(b) => b[self.pos..].to_vec(),
+            Window::Whole(b) => {
+                let tail = &b[self.pos..];
+                let mut v = Vec::new();
+                v.try_reserve_exact(tail.len().saturating_add(block.len()))
+                    .map_err(|_| Error::BadMetadata("metadata buffer allocation failed"))?;
+                v.extend_from_slice(tail);
+                v
+            }
             Window::Spliced(mut b) => {
                 b.drain(..self.pos);
+                b.try_reserve(block.len())
+                    .map_err(|_| Error::BadMetadata("metadata buffer allocation failed"))?;
                 b
             }
         };
@@ -343,6 +384,7 @@ impl<'a, R: BlockRead + ?Sized> MetaCursor<'a, R> {
         spliced.extend_from_slice(&block);
         self.buf = Window::Spliced(spliced);
         self.next_abs = next;
+        self.read_bytes = read_bytes;
         Ok(())
     }
 
@@ -358,7 +400,10 @@ impl<'a, R: BlockRead + ?Sized> MetaCursor<'a, R> {
     /// Read exactly `n` bytes, advancing the cursor.
     pub fn read_exact(&mut self, n: usize) -> Result<Vec<u8>> {
         self.ensure(n)?;
-        let out = self.buf.bytes()[self.pos..self.pos + n].to_vec();
+        let mut out = Vec::new();
+        out.try_reserve_exact(n)
+            .map_err(|_| Error::BadMetadata("metadata record allocation failed"))?;
+        out.extend_from_slice(&self.buf.bytes()[self.pos..self.pos + n]);
         self.pos += n;
         Ok(out)
     }
@@ -651,6 +696,33 @@ pub(crate) mod tests {
 
         assert_eq!(cold, vec![0xAA, 0xAA, 0xCC, 0xBB]);
         assert_eq!(warm, cold);
+    }
+
+    /// A cursor reading past its metadata budget stops cleanly instead
+    /// of growing its spliced buffer without bound out of compressed
+    /// blocks.
+    #[test]
+    fn a_cursor_stops_at_its_metadata_read_budget() {
+        let zero_block = {
+            let z = zlib(&[0u8; crate::superblock::METADATA_SIZE]);
+            let mut b = (z.len() as u16).to_le_bytes().to_vec();
+            b.extend_from_slice(&z);
+            b
+        };
+        let mut img = Vec::new();
+        for _ in 0..300 {
+            img.extend_from_slice(&zero_block);
+        }
+        let mut raw = synth_sb(17, 0, 0);
+        raw[0x28..0x30].copy_from_slice(&(img.len() as u64).to_le_bytes());
+        let s = Superblock::parse(&raw).unwrap();
+        let dev = MemDev(Mutex::new(img));
+        let mut cur = MetaCursor::new(&dev, &s, 0, 0, None).unwrap();
+        let why = format!("{:?}", cur.read_exact(1_500_000).err());
+        assert!(
+            why.contains("budget"),
+            "a record past the metadata read budget was read as {why}"
+        );
     }
 
     /// Reading a long record pulls block after block. Each one must be

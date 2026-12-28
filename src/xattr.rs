@@ -137,6 +137,14 @@ const MAX_VALUE_LEN: usize = 65536;
 /// is a `Vec` sized by a number off the disk.
 const MAX_XATTRS_PER_INODE: u32 = 16384;
 
+/// The largest total a decoded attribute set may declare.
+///
+/// Counts and values are each capped, but their product is not the
+/// format's: a crafted set can repeat one 64 KiB out-of-line value
+/// sixteen thousand times. 16 MiB is far past any real set and keeps one
+/// `listxattr` from decoding a gigabyte out of a tiny image.
+const MAX_SET_BYTES: u64 = 16 << 20;
+
 /// One extended attribute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XattrEntry {
@@ -216,13 +224,16 @@ pub fn read_id_table<R: BlockRead + ?Sized>(
         ));
     }
 
-    let bytes = table::read_indirect_table(
-        dev,
-        sb,
-        header_at + ID_TABLE_HEADER_SIZE as u64,
-        xattr_ids * ID_ENTRY_SIZE,
-    )?;
-    let mut ids = Vec::with_capacity(xattr_ids);
+    let total = xattr_ids
+        .checked_mul(ID_ENTRY_SIZE)
+        .ok_or(Error::BadMetadata("xattr id table length overflows"))?;
+    let index_start = header_at
+        .checked_add(ID_TABLE_HEADER_SIZE as u64)
+        .ok_or(Error::BadMetadata("xattr id table index overflows"))?;
+    let bytes = table::read_indirect_table(dev, sb, index_start, total)?;
+    let mut ids = Vec::new();
+    ids.try_reserve_exact(xattr_ids)
+        .map_err(|_| Error::BadMetadata("xattr id table allocation failed"))?;
     for i in 0..xattr_ids {
         let e = &bytes[i * ID_ENTRY_SIZE..(i + 1) * ID_ENTRY_SIZE];
         ids.push(XattrId {
@@ -256,11 +267,22 @@ pub fn read_set<R: BlockRead + ?Sized>(
     if id.count > MAX_XATTRS_PER_INODE {
         return Err(Error::BadMetadata("xattr set declares an absurd count"));
     }
+    if u64::from(id.size) > MAX_SET_BYTES {
+        return Err(Error::BadMetadata(
+            "xattr set size exceeds the sanity bound",
+        ));
+    }
 
     let r = MetadataRef::from_packed(id.xattr_ref);
-    let mut cur = MetaCursor::new(dev, sb, r.start_abs(table.table_start), r.in_block, cache)?;
+    let mut cur = MetaCursor::new(dev, sb, r.start_abs(table.table_start), r.in_block, cache)?
+        .with_limit(
+            sb.xattr_id_table_start,
+            "xattr set runs past the end of the xattr table",
+        );
 
-    let mut out = Vec::with_capacity(id.count as usize);
+    let mut out = Vec::new();
+    out.try_reserve_exact(id.count as usize)
+        .map_err(|_| Error::BadMetadata("xattr set allocation failed"))?;
     // Kept as a `u64` so a crafted set cannot wrap it back under `size`.
     let mut total: u64 = 0;
     for _ in 0..id.count {
@@ -275,7 +297,10 @@ pub fn read_set<R: BlockRead + ?Sized>(
         let prefix = PREFIXES
             .get((raw_type & XATTR_PREFIX_MASK) as usize)
             .ok_or(Error::BadMetadata("xattr names an undefined namespace"))?;
-        let mut name = Vec::with_capacity(prefix.len() + suffix.len());
+        let name_len = prefix.len() + suffix.len();
+        let mut name = Vec::new();
+        name.try_reserve_exact(name_len)
+            .map_err(|_| Error::BadMetadata("xattr name allocation failed"))?;
         name.extend_from_slice(prefix);
         name.extend_from_slice(&suffix);
         if name.len() > MAX_NAME_LEN {
@@ -340,7 +365,11 @@ fn read_ool_value<R: BlockRead + ?Sized>(
     cache: Option<&MetaCache>,
 ) -> Result<Vec<u8>> {
     let r = MetadataRef::from_packed(packed);
-    let mut cur = MetaCursor::new(dev, sb, r.start_abs(table.table_start), r.in_block, cache)?;
+    let mut cur = MetaCursor::new(dev, sb, r.start_abs(table.table_start), r.in_block, cache)?
+        .with_limit(
+            sb.xattr_id_table_start,
+            "xattr value runs past the end of the xattr table",
+        );
     let vsize = cur.read_u32()? as usize;
     if vsize > MAX_VALUE_LEN {
         return Err(Error::BadMetadata(
@@ -630,6 +659,20 @@ mod tests {
             read_id_table(&dev, &sb),
             Err(Error::BadMetadata(_))
         ));
+    }
+
+    /// A set whose declared total exceeds the sanity bound is refused
+    /// before its attributes are decoded or allocated.
+    #[test]
+    fn an_xattr_set_larger_than_the_sanity_bound_is_refused() {
+        let area = pair(0, b"colour", b"blue");
+        let (img, at) = image(&area, &[(0, 1, u32::MAX)]);
+        let (dev, sb, table) = mount(img, at);
+        let why = format!("{:?}", read_set(&dev, &sb, &table, 0, None).err());
+        assert!(
+            why.contains("sanity bound"),
+            "an xattr set declaring 4 GiB was refused as {why}"
+        );
     }
 
     /// The constants are the format's and the operating system's, not

@@ -189,7 +189,9 @@ impl Inode {
     /// stores `file_size = real_len + 3`; a value <= 3 means the directory
     /// has no explicit entries.
     pub fn dir_listing_len(&self) -> usize {
-        (self.file_size as usize).saturating_sub(3)
+        usize::try_from(self.file_size)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(3)
     }
 
     /// Read + parse the inode at the given metadata reference.
@@ -209,7 +211,10 @@ impl Inode {
         let r = crate::metablock::MetadataRef::from_packed(inode_ref);
         let start_abs = r.start_abs(sb.inode_table_start);
         let in_block = r.in_block;
-        let mut cur = MetaCursor::new(dev, sb, start_abs, in_block, cache)?;
+        let mut cur = MetaCursor::new(dev, sb, start_abs, in_block, cache)?.with_limit(
+            sb.directory_table_start,
+            "inode runs past the end of the inode table",
+        );
         Ok(parse(&mut cur, sb.block_size)?.inode)
     }
 }
@@ -416,9 +421,17 @@ fn read_block_sizes<C: RecordReader>(cur: &mut C, n: u64) -> Result<Vec<u32>> {
     // sanity bound allows. `n` is bounded by `MAX_BLOCKS`, which is
     // 2^24 -- 64 MiB of u32s reserved before the first entry is read,
     // and every child inode a directory scan touches pays it in turn.
-    // The vector grows to whatever is actually there.
-    let mut v = Vec::with_capacity((n as usize).min(4096));
+    // The vector grows to whatever is actually there, fallibly.
+    let n = usize::try_from(n).map_err(|_| Error::BadInode("file block count overflows"))?;
+    let mut v = Vec::new();
+    v.try_reserve_exact(n.min(4096))
+        .map_err(|_| Error::BadInode("file block map allocation failed"))?;
     for _ in 0..n {
+        if v.len() == v.capacity() {
+            let more = (n - v.len()).min(4096);
+            v.try_reserve(more)
+                .map_err(|_| Error::BadInode("file block map allocation failed"))?;
+        }
         v.push(cur.read_u32()?);
     }
     Ok(v)
@@ -529,6 +542,55 @@ mod tests {
         assert_eq!((ino.rdev_major(), ino.rdev_minor()), (4095, 70000));
         let fifo = read_one(&device_inode(TYPE_BASIC_FIFO, &[1]));
         assert_eq!(fifo.rdev, 0, "a FIFO carries no device number");
+    }
+
+    /// A crafted inode whose block-size array runs past the inode table
+    /// is refused at the table's end instead of reading on through the
+    /// directory table and allocating the full claimed block map.
+    #[test]
+    fn an_inode_block_table_past_the_inode_table_end_is_refused() {
+        use crate::metablock::tests::MemDev;
+        use crate::superblock::tests::synth_sb;
+        use std::sync::Mutex;
+
+        let block_log = 12u16; // 4096-byte data blocks
+        let block_size = 1u32 << block_log;
+        let mut inode_bytes = Vec::new();
+        inode_bytes.extend_from_slice(&TYPE_EXT_FILE.to_le_bytes());
+        inode_bytes.extend_from_slice(&0o644u16.to_le_bytes());
+        inode_bytes.extend_from_slice(&0u16.to_le_bytes());
+        inode_bytes.extend_from_slice(&0u16.to_le_bytes());
+        inode_bytes.extend_from_slice(&0u32.to_le_bytes()); // mtime
+        inode_bytes.extend_from_slice(&1u32.to_le_bytes()); // inode_number
+        inode_bytes.extend_from_slice(&96u64.to_le_bytes()); // blocks_start
+        inode_bytes.extend_from_slice(&(3000u64 * block_size as u64).to_le_bytes());
+        inode_bytes.extend_from_slice(&0u64.to_le_bytes()); // sparse
+        inode_bytes.extend_from_slice(&1u32.to_le_bytes()); // nlink
+        inode_bytes.extend_from_slice(&SQUASHFS_INVALID_FRAG.to_le_bytes());
+        inode_bytes.extend_from_slice(&0u32.to_le_bytes()); // fragment_offset
+        inode_bytes.extend_from_slice(&crate::xattr::SQUASHFS_INVALID_XATTR.to_le_bytes());
+
+        let mut block1 = vec![0u8; 8192];
+        block1[..inode_bytes.len()].copy_from_slice(&inode_bytes);
+        let mut img = vec![0u8; 96];
+        img.extend_from_slice(&((block1.len() as u16) | 0x8000).to_le_bytes());
+        img.extend_from_slice(&block1);
+        let directory_table_start = img.len() as u64;
+        // A second metadata block would satisfy the claimed block table
+        // if the cursor were allowed to read past the inode table.
+        img.extend_from_slice(&((8192u16) | 0x8000).to_le_bytes());
+        img.extend_from_slice(&vec![0u8; 8192]);
+
+        let mut raw = synth_sb(block_log, 0, 96);
+        raw[0x48..0x50].copy_from_slice(&directory_table_start.to_le_bytes());
+        raw[0x28..0x30].copy_from_slice(&(img.len() as u64).to_le_bytes());
+        let sb = Superblock::parse(&raw).unwrap();
+        let dev = MemDev(Mutex::new(img));
+        let why = format!("{:?}", Inode::read(&dev, &sb, 0, None).err());
+        assert!(
+            why.contains("inode table"),
+            "an inode whose block table runs past its table was read as {why}"
+        );
     }
 
     #[test]
