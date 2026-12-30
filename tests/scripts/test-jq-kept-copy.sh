@@ -1,130 +1,122 @@
 #!/usr/bin/env bash
-# The Windows CLI jobs get jq when GitHub's release storage is down.
 #
-# Every release asset is served by one host. When it answers 504 for minutes,
-# a job that can only download jq fails before it tests anything (#323). So
-# each job restores a kept copy, and scripts/install-jq-windows.sh uses it
-# only while it still matches the pinned SHA-256.
+# test-jq-kept-copy.sh -- the Windows CLI jobs use rust-fs-core's shared
+# install-jq action and keep no jq helper of their own (rust-fs-core#660).
 #
-# `curl` is a stub here: it answers 504, or hands over a file, and counts its
-# calls. The jq is a shell script, so the installer under test is a copy whose
-# pin is that script's SHA-256; nothing else in it is changed.
+# The shared action resolves the newest jq release at run time, checks it
+# against that release's sha256sum.txt, and falls back to a verified kept
+# copy when the release storage is down. Its own test,
+# tests/scripts/test-install-jq.sh in rust-fs-core, holds that behaviour; this
+# guard holds the consumer side:
+#
+#   - both Windows CLI jobs use the shared install-jq action at @latest, once;
+#   - no job in ci.yml downloads jq by itself or runs a local helper;
+#   - the repository keeps no scripts/install-jq-windows.sh copy.
+#
+# The check is proven on samples before it is trusted.
 #
 #   bash tests/scripts/test-jq-kept-copy.sh
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-INSTALLER="$REPO/scripts/install-jq-windows.sh"
-fails=0
-bad() { fails=$((fails + 1)); echo "FAIL  $*" >&2; }
+python3 -c 'import yaml' \
+    || { echo "FAIL  python3 with its yaml module is required (scripts/tools.sh)" >&2; exit 1; }
 
-# --- 1. The workflow: restore, install, keep, in both jobs. ----------------
-python3 - "$REPO/.github/workflows/ci.yml" <<'PY' || bad "a Windows CLI job cannot survive a release-storage outage"
-import sys, yaml
+python3 - "$REPO" <<'PY'
+import pathlib, re, sys, tempfile, yaml
 
-jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-problems = []
-for name in ("cli-windows-x86_64", "cli-windows-arm64"):
-    steps = jobs[name]["steps"]
-    def at(test):
-        return [i for i, s in enumerate(steps) if test(s)]
-    def cache(kind):
-        return at(lambda s: str(s.get("uses", "")).startswith(f"actions/cache/{kind}@")
-                  and "jq" in str((s.get("with") or {}).get("key", "")))
-    if at(lambda s: "jqlang/jq/releases" in str(s.get("run", ""))):
-        problems.append(f"{name}: a step downloads jq itself, with no kept copy to fall back on")
-    install = at(lambda s: "scripts/install-jq-windows.sh" in str(s.get("run", "")))
-    restore, save = cache("restore"), cache("save")
-    if not (len(install) == len(restore) == len(save) == 1
-            and restore[0] < install[0] < save[0]):
-        problems.append(f"{name}: jq is not restored, installed and then kept, once each and in that order")
-        continue
-    kept = steps[restore[0]]["with"]["path"]
-    if steps[save[0]]["with"]["path"] != kept or kept not in steps[install[0]]["run"]:
-        problems.append(f"{name}: the restored, installed and kept paths differ")
-print("\n".join(problems), file=sys.stderr)
-sys.exit(bool(problems))
+root = pathlib.Path(sys.argv[1])
+ACTION = "antimatter-studios/rust-fs-core/.github/actions/install-jq@"
+JOBS = ("cli-windows-x86_64", "cli-windows-arm64")
+DOWNLOAD = re.compile(
+    r"(?i)(?:jqlang/jq|"
+    r"(?:curl|wget|invoke-webrequest|start-bitstransfer|choco(?:latey)?\s+install)[^\n]*\bjq\b)")
+
+def strings(node):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from strings(value)
+
+def downloads_jq(step):
+    return bool(DOWNLOAD.search("\n".join(strings(step))))
+
+def problems(ci, where):
+    bad = []
+    jobs = ci.get("jobs") or {}
+    for name in JOBS:
+        job = jobs.get(name)
+        if not job:
+            bad.append(f"{name} is missing")
+            continue
+        uses = [str(s.get("uses", "")) for s in job.get("steps") or []
+                if isinstance(s, dict)]
+        if [u for u in uses if u.startswith(ACTION)] != [ACTION + "latest"]:
+            bad.append(f"{name} does not use the shared install-jq@latest action once")
+    for name, job in jobs.items():
+        for i, step in enumerate(job.get("steps") or [], 1):
+            if not isinstance(step, dict):
+                continue
+            if "scripts/install-jq-windows.sh" in "\n".join(strings(step)):
+                bad.append(f"{name} step {i} runs a local jq helper")
+            if downloads_jq(step):
+                bad.append(f"{name} step {i} downloads jq by itself")
+    if (where / "scripts/install-jq-windows.sh").exists():
+        bad.append("a local jq helper scripts/install-jq-windows.sh remains")
+    return bad
+
+# Controls: the check accepts the shared action, and refuses each way a job
+# can still install jq itself or keep a local copy.
+empty = pathlib.Path("/nonexistent-rust-fs-squashfs-root")
+
+def sample(step=lambda name: {"uses": ACTION + "latest"}):
+    return {"jobs": {name: {"steps": [step(name), {"run": "jq --version"}]}
+                     for name in JOBS}}
+
+def refused(ci, word):
+    got = problems(ci, empty)
+    if not got or not any(word in p for p in got):
+        raise SystemExit(f"FAIL  control: expected {word!r}, got {got}")
+
+if problems(sample(), empty):
+    raise SystemExit(f"FAIL  control: the shared action was refused: {problems(sample(), empty)}")
+refused({"jobs": {k: v for k, v in sample()["jobs"].items() if k != JOBS[0]}},
+        "cli-windows-x86_64 is missing")
+refused(sample(lambda name: {"run": "true"} if name.endswith("arm64")
+               else {"uses": ACTION + "latest"}),
+        "cli-windows-arm64 does not use the shared install-jq@latest action once")
+refused(sample(lambda name: {"uses": ACTION + "v0.8.0"}),
+        "does not use the shared install-jq@latest action once")
+duplicated = sample()
+duplicated["jobs"][JOBS[0]]["steps"].append({"uses": ACTION + "latest"})
+refused(duplicated, "does not use the shared install-jq@latest action once")
+refused({"jobs": {**sample()["jobs"], "other": {"steps": [
+    {"run": "curl -fLO https://github.com/jqlang/jq/releases/latest/download/jq-windows-amd64.exe"}]}}},
+        "other step 1 downloads jq by itself")
+refused({"jobs": {**sample()["jobs"], "other": {"steps": [
+    {"run": "Invoke-WebRequest -Uri $url -OutFile jq.exe"}]}}},
+        "other step 1 downloads jq by itself")
+refused({"jobs": {**sample()["jobs"], "other": {"steps": [
+    {"run": "scripts/install-jq-windows.sh tmp/kept-jq"}]}}},
+        "other step 1 runs a local jq helper")
+with tempfile.TemporaryDirectory() as tmp:
+    (pathlib.Path(tmp) / "scripts").mkdir()
+    (pathlib.Path(tmp) / "scripts/install-jq-windows.sh").write_text("#!/bin/sh\n")
+    got = problems(sample(), pathlib.Path(tmp))
+    if not any("a local jq helper" in p for p in got):
+        raise SystemExit(f"FAIL  control: a local jq helper was accepted: {got}")
+
+ci = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
+bad = problems(ci, root)
+if bad:
+    for b in bad:
+        print("FAIL  " + b, file=sys.stderr)
+    sys.exit(1)
 PY
-
-# --- 2. The installer, with the network stubbed. ---------------------------
-if [ ! -f "$INSTALLER" ]; then
-    bad "scripts/install-jq-windows.sh is missing: nothing can install a kept jq"
-    exit 1
-fi
-
-SANDBOX="$(mktemp -d)"
-trap 'rm -rf "$SANDBOX"' EXIT HUP INT TERM
-
-printf '#!/bin/sh\necho jq-1.7.1\n' > "$SANDBOX/jq"
-pin="$(sha256sum < "$SANDBOX/jq" | cut -d' ' -f1)"
-[ "$(grep -oE '\b[0-9a-f]{64}\b' "$INSTALLER" | wc -l)" -eq 1 ] ||
-    bad "the installer does not name exactly one SHA-256"
-sed -E "s/\b[0-9a-f]{64}\b/$pin/" "$INSTALLER" > "$SANDBOX/install.sh"
-
-mkdir "$SANDBOX/stub"
-cat > "$SANDBOX/stub/curl" <<'STUB'
-#!/usr/bin/env bash
-echo call >> "$CURL_CALLS"
-if [ -z "${CURL_SERVES:-}" ]; then
-    echo "curl: (22) The requested URL returned error: 504" >&2
-    exit 22
-fi
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -o | --output) cp "$CURL_SERVES" "$2"; exit 0 ;;
-    esac
-    shift
-done
-echo "stub curl: no -o" >&2
-exit 2
-STUB
-chmod +x "$SANDBOX/stub/curl"
-
-# run CASE KEPT SERVED -- a fresh job; KEPT and SERVED are files, or empty.
-run() {
-    job="$SANDBOX/$1"
-    mkdir -p "$job/kept" "$job/temp"
-    [ -z "$2" ] || cp "$2" "$job/kept/jq.exe"
-    : > "$job/path"; : > "$job/calls"
-    PATH="$SANDBOX/stub:$PATH" CURL_CALLS="$job/calls" CURL_SERVES="$3" \
-        RUNNER_TEMP="$job/temp" GITHUB_PATH="$job/path" \
-        bash "$SANDBOX/install.sh" "$job/kept" > "$job/out" 2>&1
-    status=$?
-}
-# The job goes on with a jq on PATH that is the pinned one.
-installed() {
-    [ "$status" -eq 0 ] || { bad "$1: exit $status: $(cat "$job/out")"; return; }
-    dir="$(tail -n 1 "$job/path")"
-    cmp -s "$SANDBOX/jq" "$dir/jq.exe" || bad "$1: the jq on PATH is not the pinned one"
-}
-refused() {
-    [ "$status" -ne 0 ] || bad "$1: the installer passed"
-    [ ! -s "$job/path" ] || bad "$1: a refused jq was put on PATH"
-}
-
-echo damaged > "$SANDBOX/damaged"
-
-run outage-kept "$SANDBOX/jq" ""
-installed "504 with a kept copy"
-
-run outage-damaged "$SANDBOX/damaged" ""
-refused "504 with a damaged kept copy"
-[ -s "$job/calls" ] || bad "a damaged kept copy: no download was tried"
-
-run outage-empty "" ""
-refused "504 with no kept copy"
-
-run up-empty "" "$SANDBOX/jq"
-installed "a download with no kept copy"
-cmp -s "$SANDBOX/jq" "$job/kept/jq.exe" || bad "a verified download was not kept"
-
-run up-damaged "$SANDBOX/damaged" "$SANDBOX/jq"
-installed "a download over a damaged kept copy"
-cmp -s "$SANDBOX/jq" "$job/kept/jq.exe" || bad "a damaged kept copy was not replaced"
-
-run wrong-download "" "$SANDBOX/damaged"
-refused "a download that fails its checksum"
-[ ! -e "$job/kept/jq.exe" ] || bad "a download that failed its checksum was kept"
-
-[ "$fails" -eq 0 ] || exit 1
-echo "PASS  the Windows CLI jobs install a verified jq when the release host answers 504"
+rc=$?
+[ "$rc" -eq 0 ] && echo "PASS  the Windows CLI jobs use the shared install-jq action"
+exit "$rc"
