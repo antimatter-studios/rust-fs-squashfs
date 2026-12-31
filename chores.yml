@@ -150,7 +150,13 @@ chore_min_version: 0.6.0
 #                                                      passes, so a new one is a
 #                                                      visible step. Was 11 l /
 #                                                      431 B before the docs
-#     scripts    68 l /   3,227 B     68 l /  3,227 B  measured on CI run
+#     scripts    70 l /   3,377 B     70 l /  3,377 B  measured locally 2026-12-31
+#                                                      with all 24 scripts
+#                                                      passing, adding the
+#                                                      draft-release guard's
+#                                                      header and PASS line.
+#                                                      Was 68 l / 3,227 B on
+#                                                      CI run
 #                                                      52630851073 (#340, jobs
 #                                                      162869074201,
 #                                                      162869077680 and
@@ -221,6 +227,8 @@ vars:
   # v0.5.1 adds `SalvageAdapter::candidate_id`, for records that share bytes.
   # v0.5.2 supplies `test_support::FileVolume` and the salvage conformance
   # kit's `SourceDriver`, so no test holds a disk image in memory.
+  # v0.8.0 supplies release-cli's draft-create/publish-last flow and `crate`
+  # input (#674, #675), which release.yml calls.
   FS_CORE_REF: latest
   # What `chore siblings` checks out, for its scripts: rust-fs-core #557. A
   # passing tier up to 10% over its output budget warns, and more than 10% over
@@ -688,7 +696,7 @@ tasks:
     cmds:
       - |
         set -eu
-        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:scripts scripts 68 3227 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:scripts scripts 70 3377 -- bash -c '
           set -eu
           for t in tests/scripts/*.sh; do
             echo "== $t"
